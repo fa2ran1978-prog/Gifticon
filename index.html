@@ -15,6 +15,7 @@
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
   <style>
     @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css');
     :root {
@@ -104,7 +105,7 @@
 
     <!-- Bottom Tab Navigation -->
     <nav class="tab-bar px-2 pt-2 pb-3" aria-label="하단 내비게이션">
-      <div class="grid grid-cols-3 gap-1" id="nav-tabs"></div>
+      <div class="grid grid-cols-4 gap-0.5" id="nav-tabs"></div>
     </nav>
   </div>
 
@@ -274,7 +275,12 @@
     }
 
     let state = loadState();
-    let activeTab = 'active'; // active | used | stats
+    let activeTab = 'active'; // active | calendar | used | stats
+    const nowDt = new Date();
+    let calYear = nowDt.getFullYear();
+    let calMonth = nowDt.getMonth(); // 0-indexed
+    let selectedCalDate = getTodayStr();
+    let activeRecognition = null;
     let catFilter = '전체';
     let sortBy = 'expiry'; // expiry | recent | price
     let searchQuery = '';
@@ -347,6 +353,7 @@
     function renderHeader() {
       const titles = {
         active: '보유 기프티콘',
+        calendar: '만료 캘린더',
         used: '사용 완료 보관함',
         stats: '유효기간 & 통계'
       };
@@ -367,6 +374,11 @@
           id: 'active',
           label: '보유 중',
           icon: `<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20 12v8a2 2 0 01-2 2H6a2 2 0 01-2-2v-8m16 0H4m16 0V8a2 2 0 00-2-2H6a2 2 0 00-2 2v4m8-6v16"/></svg>`
+        },
+        {
+          id: 'calendar',
+          label: '캘린더',
+          icon: `<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>`
         },
         {
           id: 'used',
@@ -522,6 +534,132 @@
       `;
     }
 
+    function changeCalMonth(delta) {
+      calMonth += delta;
+      if (calMonth < 0) { calMonth = 11; calYear--; }
+      if (calMonth > 11) { calMonth = 0; calYear++; }
+      renderCalendar();
+    }
+
+    function goCalToday() {
+      const t = new Date();
+      calYear = t.getFullYear();
+      calMonth = t.getMonth();
+      selectedCalDate = getTodayStr();
+      renderCalendar();
+    }
+
+    function selectCalDate(dateStr) {
+      selectedCalDate = dateStr;
+      renderCalendar();
+    }
+
+    function renderCalendar() {
+      const firstDay = new Date(calYear, calMonth, 1).getDay();
+      const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
+      const todayStr = getTodayStr();
+
+      // Group items by expiryDate
+      const byDate = {};
+      state.items.forEach(item => {
+        if (!item.expiryDate) return;
+        if (!byDate[item.expiryDate]) byDate[item.expiryDate] = [];
+        byDate[item.expiryDate].push(item);
+      });
+
+      const weekLabels = ['일', '월', '화', '수', '목', '금', '토'];
+      let cells = '';
+      for (let i = 0; i < firstDay; i++) {
+        cells += `<div class="h-12"></div>`;
+      }
+      for (let d = 1; d <= daysInMonth; d++) {
+        const ds = `${calYear}-${String(calMonth + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        const list = byDate[ds] || [];
+        const activeList = list.filter(x => !x.used);
+        const isToday = ds === todayStr;
+        const isSelected = ds === selectedCalDate;
+        const dayIdx = (firstDay + d - 1) % 7;
+
+        let dotHtml = '';
+        if (activeList.length > 0) {
+          const dday = getDday(ds);
+          const dotColor = dday <= 3 ? 'bg-red-500' : dday <= 7 ? 'bg-amber-500' : 'bg-emerald-500';
+          dotHtml = `<div class="flex items-center justify-center gap-0.5 mt-0.5">
+            <span class="w-1.5 h-1.5 rounded-full ${dotColor}"></span>
+            ${activeList.length > 1 ? `<span class="text-[9px] font-bold text-[#4E5968]">${activeList.length}</span>` : ''}
+          </div>`;
+        } else if (list.length > 0) {
+          dotHtml = `<div class="flex justify-center mt-0.5"><span class="w-1.5 h-1.5 rounded-full bg-gray-300"></span></div>`;
+        }
+
+        const numColor = dayIdx === 0 ? 'text-red-500' : dayIdx === 6 ? 'text-blue-500' : 'text-[#191F28]';
+        cells += `
+          <button onclick="selectCalDate('${ds}')" class="h-12 rounded-xl flex flex-col items-center justify-start pt-1.5 transition ${isSelected ? 'bg-orange-500 text-white shadow-sm' : isToday ? 'bg-orange-50 ring-1 ring-orange-300' : 'hover:bg-gray-100'}">
+            <span class="text-[12.5px] font-bold leading-none ${isSelected ? 'text-white' : numColor}">${d}</span>
+            ${isSelected && list.length > 0 ? `<span class="w-1.5 h-1.5 rounded-full bg-white mt-1"></span>` : dotHtml}
+          </button>
+        `;
+      }
+
+      const selectedList = byDate[selectedCalDate] || [];
+      const monthPrefix = `${calYear}-${String(calMonth + 1).padStart(2, '0')}`;
+      const monthActiveCount = state.items.filter(i => !i.used && (i.expiryDate || '').startsWith(monthPrefix)).length;
+
+      document.getElementById('main-content').innerHTML = `
+        <div class="space-y-4 fade-in">
+          <section class="card p-4">
+            <div class="flex items-center justify-between mb-3">
+              <div class="flex items-center gap-2">
+                <button onclick="changeCalMonth(-1)" class="w-8 h-8 rounded-full bg-[#F2F4F6] text-[#191F28] font-bold hover:bg-gray-200">&lsaquo;</button>
+                <h2 class="text-[16px] font-bold text-[#191F28]">${calYear}년 ${calMonth + 1}월</h2>
+                <button onclick="changeCalMonth(1)" class="w-8 h-8 rounded-full bg-[#F2F4F6] text-[#191F28] font-bold hover:bg-gray-200">&rsaquo;</button>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <span class="text-[11px] font-semibold text-orange-700 bg-orange-50 px-2 py-1 rounded-full">만료 ${monthActiveCount}장</span>
+                <button onclick="goCalToday()" class="text-[11px] font-semibold text-[#4E5968] bg-[#F2F4F6] px-2.5 py-1 rounded-full">오늘</button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-7 text-center mb-1">
+              ${weekLabels.map((w, i) => `<span class="text-[11px] font-semibold py-1 ${i === 0 ? 'text-red-500' : i === 6 ? 'text-blue-500' : 'text-[#8B95A1]'}">${w}</span>`).join('')}
+            </div>
+            <div class="grid grid-cols-7 gap-0.5">
+              ${cells}
+            </div>
+
+            <div class="flex items-center justify-center gap-3 mt-3 pt-2.5 border-t border-[#F2F4F6] text-[10.5px] text-[#6B7684]">
+              <span class="flex items-center gap-1"><i class="w-2 h-2 rounded-full bg-red-500 inline-block"></i>D-3 이내</span>
+              <span class="flex items-center gap-1"><i class="w-2 h-2 rounded-full bg-amber-500 inline-block"></i>D-7 이내</span>
+              <span class="flex items-center gap-1"><i class="w-2 h-2 rounded-full bg-emerald-500 inline-block"></i>여유</span>
+              <span class="flex items-center gap-1"><i class="w-2 h-2 rounded-full bg-gray-300 inline-block"></i>사용 완료</span>
+            </div>
+          </section>
+
+          <section>
+            <div class="flex items-center justify-between px-1 mb-2">
+              <h3 class="text-[14px] font-bold text-[#191F28]">${formatDateShort(selectedCalDate)} 만료 기프티콘</h3>
+              <span class="text-[12px] text-[#6B7684]">${selectedList.length}장</span>
+            </div>
+            ${selectedList.length === 0 ? `
+              <div class="card p-6 text-center text-[12.5px] text-[#8B95A1]">이 날짜에 만료되는 기프티콘이 없습니다.</div>
+            ` : `
+              <div class="space-y-2">
+                ${selectedList.map(item => item.used ? `
+                  <div class="card p-3.5 flex items-center justify-between opacity-75">
+                    <div class="min-w-0">
+                      <p class="text-[13.5px] font-semibold text-[#6B7684] line-through truncate">${escapeHtml(item.name)}</p>
+                      <p class="text-[11px] text-[#8B95A1]">${escapeHtml(item.brand || '')} · 사용 완료</p>
+                    </div>
+                    <span class="text-[12px] font-bold text-[#6B7684]">${formatWon(item.price)}</span>
+                  </div>
+                ` : renderGifticonCard(item)).join('')}
+              </div>
+            `}
+          </section>
+        </div>
+      `;
+    }
+
     function renderUsed() {
       const usedItems = state.items
         .filter(i => i.used)
@@ -670,6 +808,7 @@
       renderHeader();
       renderNav();
       if (activeTab === 'active') renderActive();
+      else if (activeTab === 'calendar') renderCalendar();
       else if (activeTab === 'used') renderUsed();
       else renderStats();
     }
@@ -713,6 +852,8 @@
       root.classList.add('hidden');
       root.classList.remove('flex');
       pendingImageData = '';
+      pendingOcrImageData = '';
+      if (activeRecognition) { try { activeRecognition.stop(); } catch (e) {} activeRecognition = null; }
     }
 
     document.getElementById('modal-root').addEventListener('click', (e) => {
@@ -743,20 +884,23 @@
             <div class="bg-[#F7F8FA] rounded-2xl p-2 mb-3 flex justify-center border border-[#E5E8EB]">
               <img src="${item.image}" alt="${escapeAttr(item.name)}" class="max-h-72 w-auto rounded-xl object-contain" />
             </div>
-          ` : `
+          ` : (item.barcode ? '' : `
             <div class="bg-[#F7F8FA] rounded-2xl py-8 mb-3 flex flex-col items-center justify-center border border-dashed border-[#D1D6DB]">
               <span class="text-5xl">${getCategoryEmoji(item.category)}</span>
-              <p class="text-[12px] text-[#8B95A1] mt-2">등록된 바코드 이미지 없음</p>
+              <p class="text-[12px] text-[#8B95A1] mt-2">등록된 이미지나 바코드 번호 없음</p>
             </div>
-          `}
+          `)}
 
           ${item.barcode ? `
-            <div class="bg-[#F7F8FA] rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 mb-3">
-              <div class="min-w-0">
-                <p class="text-[10.5px] font-semibold text-[#8B95A1]">바코드 / 쿠폰 번호</p>
-                <p class="text-[14px] font-bold text-[#191F28] tracking-wide truncate mt-0.5">${escapeHtml(item.barcode)}</p>
+            <div class="bg-white rounded-2xl border border-[#E5E8EB] p-3 mb-3 text-center">
+              <p class="text-[10.5px] font-semibold text-[#8B95A1] mb-1">자동 생성 바코드 (매장 스캔용)</p>
+              <div class="flex justify-center overflow-x-auto py-1 bg-white rounded-xl">
+                <svg id="generated-barcode" class="max-w-full h-auto"></svg>
               </div>
-              <button onclick="copyText('${escapeAttr(item.barcode)}', '쿠폰 번호')" class="flex-shrink-0 text-[11.5px] font-semibold text-orange-700 bg-white border border-[#E5E8EB] px-3 py-1.5 rounded-lg hover:bg-orange-50">복사</button>
+              <div class="mt-2 flex items-center justify-between gap-2 bg-[#F7F8FA] rounded-xl px-3 py-2 text-left">
+                <p class="text-[13px] font-bold text-[#191F28] tracking-wide truncate">${escapeHtml(item.barcode)}</p>
+                <button onclick="copyText('${escapeAttr(item.barcode)}', '쿠폰 번호')" class="flex-shrink-0 text-[11.5px] font-semibold text-orange-700 bg-white border border-[#E5E8EB] px-3 py-1 rounded-lg hover:bg-orange-50">복사</button>
+              </div>
             </div>
           ` : ''}
 
@@ -771,6 +915,24 @@
           </div>
         </div>
       `);
+      if (item.barcode && window.JsBarcode) {
+        const cleanVal = String(item.barcode).replace(/[\s-]+/g, '').trim();
+        if (cleanVal) {
+          setTimeout(() => {
+            try {
+              window.JsBarcode('#generated-barcode', cleanVal, {
+                format: 'CODE128',
+                lineColor: '#000000',
+                background: '#FFFFFF',
+                width: 2.1,
+                height: 70,
+                displayValue: false,
+                margin: 10
+              });
+            } catch (e) {}
+          }, 20);
+        }
+      }
     }
 
     function openGiftModal(id = null) {
@@ -782,6 +944,13 @@
           <div class="flex items-center justify-between mb-4">
             <h3 class="text-[17px] font-bold">${existing ? '기프티콘 수정' : '새 기프티콘 등록'}</h3>
             <button onclick="closeModal()" class="text-[#8B95A1] hover:text-[#191F28] text-xl leading-none">&times;</button>
+          </div>
+          <div class="mb-3">
+            <button type="button" id="voice-btn" onclick="startVoiceInput()" class="w-full py-2.5 px-3 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold text-[13px] flex items-center justify-center gap-2 hover:bg-indigo-100 active:scale-[0.99] transition">
+              <span>🎤</span>
+              <span id="voice-btn-text">음성으로 말해서 자동 입력</span>
+            </button>
+            <p id="voice-status" class="hidden text-[11.5px] text-indigo-700 bg-indigo-50/70 rounded-lg px-3 py-1.5 mt-1.5"></p>
           </div>
           <form onsubmit="submitGift(event, '${existing ? existing.id : ''}')" class="space-y-3">
             <!-- Image Upload -->
@@ -857,6 +1026,135 @@
           </form>
         </div>
       `);
+    }
+
+    function parseKoreanVoice(transcript) {
+      const text = String(transcript || '').trim();
+      const parsed = parseGifticonText(text);
+
+      // Handle Korean spoken price: "2만5천원", "1만원", "5천원", "4500원"
+      let priceVal = 0;
+      const manMatch = text.match(/(\d+)\s*만\s*(?:(\d+)\s*천)?\s*원?/);
+      const chunMatch = text.match(/(\d+)\s*천\s*원?/);
+      if (manMatch) {
+        priceVal = Number(manMatch[1]) * 10000 + (manMatch[2] ? Number(manMatch[2]) * 1000 : 0);
+      } else if (chunMatch) {
+        priceVal = Number(chunMatch[1]) * 1000;
+      } else {
+        const wonMatch = text.match(/([\d,]+)\s*원/);
+        if (wonMatch) priceVal = Number(wonMatch[1].replace(/,/g, ''));
+      }
+      if (priceVal >= 100) parsed.price = priceVal;
+
+      // Handle relative Korean spoken dates
+      const today = new Date();
+      if (!parsed.expiryDate) {
+        if (text.includes('모레')) {
+          parsed.expiryDate = addDaysStr(2);
+        } else if (text.includes('내일')) {
+          parsed.expiryDate = addDaysStr(1);
+        } else if (text.includes('오늘')) {
+          parsed.expiryDate = getTodayStr();
+        } else {
+          const nextMonthDay = text.match(/다음\s*달\s*(\d{1,2})\s*일/);
+          const monthDay = text.match(/(\d{1,2})\s*월\s*(\d{1,2})\s*일/);
+          if (nextMonthDay) {
+            const d = new Date(today.getFullYear(), today.getMonth() + 1, Number(nextMonthDay[1]));
+            parsed.expiryDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+          } else if (monthDay) {
+            const m = Number(monthDay[1]);
+            const day = Number(monthDay[2]);
+            let y = today.getFullYear();
+            const candidate = new Date(y, m - 1, day);
+            if (candidate < new Date(today.getFullYear(), today.getMonth(), today.getDate())) y += 1;
+            parsed.expiryDate = `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+          }
+        }
+      }
+
+      // Clean product name from spoken price/date phrases
+      let nameClean = text
+        .replace(/20[2-3]\d\s*년\s*\d{1,2}\s*월\s*\d{1,2}\s*일/g, '')
+        .replace(/다음\s*달\s*\d{1,2}\s*일/g, '')
+        .replace(/\d{1,2}\s*월\s*\d{1,2}\s*일/g, '')
+        .replace(/(\d+\s*만\s*(?:\d+\s*천)?|\d+\s*천|[\d,]+)\s*원(?:짜리|권)?/g, '')
+        .replace(/(유효기간|까지|내일|모레|오늘)/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (parsed.brand && nameClean.startsWith(parsed.brand)) {
+        nameClean = nameClean.slice(parsed.brand.length).trim();
+      }
+      if (nameClean.length >= 2) parsed.name = nameClean;
+
+      return parsed;
+    }
+
+    function startVoiceInput() {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      const btnText = document.getElementById('voice-btn-text');
+      const statusEl = document.getElementById('voice-status');
+      if (!SR) {
+        showToast('이 브라우저에서는 음성 인식을 지원하지 않습니다. 크롬을 사용해 주세요.');
+        return;
+      }
+      if (activeRecognition) {
+        try { activeRecognition.stop(); } catch (e) {}
+        activeRecognition = null;
+        if (btnText) btnText.textContent = '음성으로 말해서 자동 입력';
+        return;
+      }
+      try {
+        const rec = new SR();
+        rec.lang = 'ko-KR';
+        rec.interimResults = false;
+        rec.maxAlternatives = 1;
+        activeRecognition = rec;
+        if (btnText) btnText.textContent = '듣는 중... (탭하면 중지)';
+        if (statusEl) {
+          statusEl.classList.remove('hidden');
+          statusEl.textContent = '예: "스타벅스 아메리카노 4500원 3월 15일"';
+        }
+
+        rec.onresult = (event) => {
+          const transcript = event.results && event.results[0] && event.results[0][0]
+            ? event.results[0][0].transcript
+            : '';
+          if (!transcript) return;
+          const p = parseKoreanVoice(transcript);
+          const filled = [];
+          const nameEl = document.getElementById('g-name');
+          const brandEl = document.getElementById('g-brand');
+          const catEl = document.getElementById('g-cat');
+          const expEl = document.getElementById('g-exp');
+          const priceEl = document.getElementById('g-price');
+          if (p.name && nameEl) { nameEl.value = p.name; filled.push('상품명'); }
+          if (p.brand && brandEl) { brandEl.value = p.brand; filled.push('브랜드'); }
+          if (p.category && catEl) { catEl.value = p.category; filled.push('카테고리'); }
+          if (p.expiryDate && expEl) { expEl.value = p.expiryDate; filled.push('유효기간'); }
+          if (p.price && priceEl) { priceEl.value = p.price; filled.push('금액'); }
+          if (statusEl) {
+            statusEl.textContent = `인식됨: "${transcript}" → ${filled.length ? filled.join(', ') + ' 입력 완료' : '내용을 확인해 주세요'}`;
+          }
+          showToast('음성으로 자동 입력했습니다!');
+        };
+
+        rec.onerror = () => {
+          if (statusEl) {
+            statusEl.classList.remove('hidden');
+            statusEl.textContent = '음성을 듣지 못했습니다. 마이크 권한을 확인하고 다시 눌러주세요.';
+          }
+        };
+
+        rec.onend = () => {
+          activeRecognition = null;
+          if (btnText) btnText.textContent = '음성으로 말해서 자동 입력';
+        };
+
+        rec.start();
+      } catch (e) {
+        activeRecognition = null;
+        showToast('음성 인식을 시작할 수 없습니다.');
+      }
     }
 
     let pendingOcrImageData = '';
