@@ -105,8 +105,46 @@
 
     <!-- Bottom Tab Navigation -->
     <nav class="tab-bar px-2 pt-2 pb-3" aria-label="하단 내비게이션">
-      <div class="grid grid-cols-4 gap-0.5" id="nav-tabs"></div>
+      <div class="grid grid-cols-5 gap-0.5" id="nav-tabs"></div>
     </nav>
+  </div>
+
+  <!-- Full-Screen Store Checkout Mode (Single & Multi-Card Swipe) -->
+  <div id="checkout-overlay" class="fixed inset-0 z-[70] hidden bg-white flex-col items-center justify-between p-5 select-none">
+    <div class="w-full max-w-md pt-2">
+      <div class="flex items-center justify-between mb-2">
+        <span id="co-counter" class="text-[12px] font-bold px-2.5 py-1 rounded-full bg-orange-50 text-orange-700">1 / 1장</span>
+        <button id="co-auto-btn" onclick="toggleCheckoutAutoFlip()" class="text-[12px] font-semibold px-3 py-1 rounded-full bg-[#F2F4F6] text-[#4E5968] border border-[#E5E8EB]">
+          ▶ 자동 넘김 꺼짐
+        </button>
+      </div>
+      <div class="text-center">
+        <p id="co-brand" class="text-[13px] font-semibold text-[#6B7684]"></p>
+        <h2 id="co-name" class="text-[20px] font-extrabold text-[#191F28] mt-0.5 truncate"></h2>
+        <p id="co-exp" class="text-[13px] font-medium text-orange-600 mt-0.5"></p>
+      </div>
+    </div>
+
+    <div id="co-swipe-area" class="w-full max-w-md flex-1 flex flex-col items-center justify-center my-3 touch-pan-y">
+      <div id="co-visual" class="w-full flex flex-col items-center justify-center bg-white rounded-2xl p-2"></div>
+      <p id="co-code" class="text-[20px] font-extrabold tracking-widest text-[#191F28] mt-3 select-all text-center break-all"></p>
+      <p id="co-swipe-hint" class="text-[11.5px] text-[#8B95A1] mt-2 text-center">계산대 스캐너가 잘 인식하도록 화면 밝기를 높여 주세요</p>
+    </div>
+
+    <div class="w-full max-w-md space-y-2.5 pb-1">
+      <div id="co-nav-row" class="hidden grid grid-cols-2 gap-2">
+        <button onclick="moveCheckoutIndex(-1)" class="py-2.5 rounded-xl bg-[#F2F4F6] text-[#191F28] font-bold text-[14px] active:scale-[0.98] transition">&lsaquo; 이전 쿠폰</button>
+        <button onclick="moveCheckoutIndex(1)" class="py-2.5 rounded-xl bg-[#F2F4F6] text-[#191F28] font-bold text-[14px] active:scale-[0.98] transition">다음 쿠폰 &rsaquo;</button>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <button onclick="markCurrentCheckoutUsed()" class="py-3.5 rounded-2xl bg-orange-500 text-white font-bold text-[14.5px] active:scale-[0.99] transition">
+          사용 완료
+        </button>
+        <button onclick="closeCheckoutMode()" class="py-3.5 rounded-2xl bg-[#191F28] text-white font-bold text-[14.5px] active:scale-[0.99] transition">
+          결제 모드 닫기
+        </button>
+      </div>
+    </div>
   </div>
 
   <!-- Modal Root -->
@@ -180,6 +218,44 @@
       return map[cat] || '🎁';
     }
 
+    const ICON_CHOICES = [
+      '☕','🧋','🍵','🥤','🍰','🥐','🍩','🍦',
+      '🍗','🍕','🍔','🍟','🍜','🍣','🥩','🏪',
+      '🛒','🎟️','💳','💰','🎁','🎬','💄','🛍️',
+      '📚','🌮','🍪','🍺','🥗','🍎','🍞','🍰'
+    ];
+    // Deduplicate while keeping order
+    const UNIQUE_ICON_CHOICES = [...new Set(ICON_CHOICES)];
+
+    function normalizeBrandKey(brand) {
+      return String(brand || '').trim().toLowerCase().replace(/\s+/g, '');
+    }
+
+    function getGifticonIconValue(item) {
+      if (!item) return '🎁';
+      if (item.icon) return item.icon;
+      const bKey = normalizeBrandKey(item.brand);
+      if (bKey && state.brandIcons && state.brandIcons[bKey]) {
+        return state.brandIcons[bKey];
+      }
+      return getCategoryEmoji(item.category);
+    }
+
+    function isImageIcon(val) {
+      return typeof val === 'string' && val.startsWith('data:image/');
+    }
+
+    function renderIconHtml(val, sizeCls = 'text-2xl', imgCls = 'w-full h-full object-cover rounded-xl') {
+      if (isImageIcon(val)) {
+        return `<img src="${val}" alt="아이콘" class="${imgCls}" />`;
+      }
+      return `<span class="${sizeCls}">${escapeHtml(val || '🎁')}</span>`;
+    }
+
+    function getGifticonEmoji(item) {
+      return getGifticonIconValue(item);
+    }
+
     function getCategoryBadgeClass(cat) {
       const map = {
         '카페': 'bg-amber-50 text-amber-700',
@@ -199,6 +275,7 @@
     function createDefaultData() {
       return {
         categories: [...DEFAULT_CATEGORIES],
+        brandIcons: { '스타벅스': '☕', 'cu편의점': '🏪', 'bbq': '🍗', '네이버페이': '💳', '메가mgc커피': '🧋' },
         items: [
           {
             id: 'g1',
@@ -206,7 +283,7 @@
             brand: '스타벅스',
             category: '카페',
             price: 4500,
-            expiryDate: addDaysStr(2),
+            expiryDate: addDaysStr(0),
             barcode: '9200 1234 5678',
             memo: '예시 쿠폰 · 비트버니 교환',
             image: '',
@@ -275,16 +352,27 @@
     }
 
     let state = loadState();
-    let activeTab = 'active'; // active | calendar | used | stats
+    let activeTab = 'today'; // today | active | calendar | used | stats
     const nowDt = new Date();
     let calYear = nowDt.getFullYear();
     let calMonth = nowDt.getMonth(); // 0-indexed
     let selectedCalDate = getTodayStr();
     let activeRecognition = null;
+    let voiceUserStopped = true;
+    let voiceFinalText = '';
     let catFilter = '전체';
+    let brandFilter = '전체';
+    let multiSelectMode = false;
+    let selectedGiftIds = [];
+    let checkoutQueue = [];
+    let checkoutIndex = 0;
+    let checkoutAutoTimer = null;
+    let checkoutTouchStartX = 0;
     let sortBy = 'expiry'; // expiry | recent | price
     let searchQuery = '';
     let pendingImageData = '';
+    let pendingIcon = '';
+    let iconManuallyPicked = false;
     let chartInstance = null;
 
     function loadState() {
@@ -297,6 +385,7 @@
           parsed.categories = [...DEFAULT_CATEGORIES];
         }
         if (!parsed.categories.includes('기타')) parsed.categories.push('기타');
+        if (!parsed.brandIcons || typeof parsed.brandIcons !== 'object') parsed.brandIcons = {};
         return parsed;
       } catch (e) {
         return createDefaultData();
@@ -352,6 +441,7 @@
 
     function renderHeader() {
       const titles = {
+        today: '오늘 만료 쿠폰',
         active: '보유 기프티콘',
         calendar: '만료 캘린더',
         used: '사용 완료 보관함',
@@ -363,13 +453,21 @@
         return d >= 0 && d <= 7;
       }).length;
       document.getElementById('header-title').textContent = titles[activeTab];
-      document.getElementById('header-sub').textContent = activeTab === 'active'
-        ? `보유 ${activeItems.length}장${urgentCount > 0 ? ` · 임박 ${urgentCount}장` : ''}`
-        : `총 등록 ${state.items.length}장 · 자동 저장`;
+      const todayCount = activeItems.filter(i => getDday(i.expiryDate) === 0).length;
+      document.getElementById('header-sub').textContent = activeTab === 'today'
+        ? `${formatDateShort(getTodayStr())} · 오늘 만료 ${todayCount}장`
+        : activeTab === 'active'
+          ? `보유 ${activeItems.length}장${urgentCount > 0 ? ` · 임박 ${urgentCount}장` : ''}`
+          : `총 등록 ${state.items.length}장 · 자동 저장`;
     }
 
     function renderNav() {
       const items = [
+        {
+          id: 'today',
+          label: '오늘',
+          icon: `<svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>`
+        },
         {
           id: 'active',
           label: '보유 중',
@@ -396,7 +494,7 @@
         return `
           <button onclick="switchTab('${it.id}')" class="flex flex-col items-center justify-center py-1.5 rounded-xl transition-colors ${active ? 'text-orange-600' : 'text-[#8B95A1] hover:text-[#4E5968]'}">
             ${it.icon}
-            <span class="text-[11px] mt-1 ${active ? 'font-bold' : 'font-medium'}">${it.label}</span>
+            <span class="text-[10px] mt-1 ${active ? 'font-bold' : 'font-medium'}">${it.label}</span>
           </button>
         `;
       }).join('');
@@ -417,6 +515,9 @@
       } else if (catFilter !== '전체') {
         list = list.filter(i => i.category === catFilter);
       }
+      if (brandFilter !== '전체') {
+        list = list.filter(i => (i.brand || '미지정') === brandFilter);
+      }
       if (q) {
         list = list.filter(i => [i.name, i.brand, i.memo, i.category].some(v => String(v || '').toLowerCase().includes(q)));
       }
@@ -428,6 +529,133 @@
         list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
       }
       return list;
+    }
+
+    function renderToday() {
+      const todayItems = state.items
+        .filter(i => !i.used && getDday(i.expiryDate) === 0)
+        .sort((a, b) => (Number(b.price) || 0) - (Number(a.price) || 0));
+      const todayWon = todayItems.reduce((s, i) => s + (Number(i.price) || 0), 0);
+      const totalActive = state.items.filter(i => !i.used).length;
+      const urgentSoon = state.items.filter(i => {
+        if (i.used) return false;
+        const d = getDday(i.expiryDate);
+        return d > 0 && d <= 3;
+      }).length;
+
+      document.getElementById('main-content').innerHTML = `
+        <div class="space-y-4 fade-in">
+          <!-- Today Hero -->
+          <section class="card p-5 bg-gradient-to-br from-orange-500 to-rose-500 text-white border-0 shadow-md shadow-orange-200/60">
+            <div class="flex items-start justify-between">
+              <div>
+                <p class="text-[12px] font-medium text-orange-100">오늘(${formatDateShort(getTodayStr())}) 만료 쿠폰</p>
+                <p class="text-[32px] font-extrabold tracking-tight mt-0.5 leading-tight">${todayItems.length}장</p>
+              </div>
+              <div class="text-right">
+                <span class="inline-flex items-center px-2.5 py-1 rounded-full bg-white/20 text-[12px] font-bold">
+                  ${formatWon(todayWon)}
+                </span>
+              </div>
+            </div>
+            <div class="mt-3.5 pt-3 border-t border-white/20 flex items-center justify-between text-[12px] font-medium">
+              <span>${todayItems.length > 0 ? '⚠️ 오늘 안에 꼭 사용하세요!' : '✨ 오늘 만료되는 쿠폰이 없습니다'}</span>
+              <button onclick="switchTab('active')" class="underline text-white/95 font-semibold">전체 ${totalActive}장 보기</button>
+            </div>
+          </section>
+
+          <!-- Quick Add Shortcuts (SMS / Gallery) -->
+          <section class="grid grid-cols-2 gap-2.5">
+            <button onclick="quickGalleryRegister()" class="card p-3.5 flex items-center gap-2.5 hover:border-orange-300 active:scale-[0.98] transition text-left">
+              <div class="w-9 h-9 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center text-lg flex-shrink-0">🖼️</div>
+              <div class="min-w-0">
+                <p class="text-[13px] font-bold text-[#191F28] truncate">갤러리 바로 등록</p>
+                <p class="text-[10.5px] text-[#6B7684] truncate">사진 자동 인식</p>
+              </div>
+            </button>
+            <button onclick="openSmsPasteModal()" class="card p-3.5 flex items-center gap-2.5 hover:border-orange-300 active:scale-[0.98] transition text-left">
+              <div class="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center text-lg flex-shrink-0">💬</div>
+              <div class="min-w-0">
+                <p class="text-[13px] font-bold text-[#191F28] truncate">문자로 바로 등록</p>
+                <p class="text-[10.5px] text-[#6B7684] truncate">내용 붙여넣기</p>
+              </div>
+            </button>
+          </section>
+
+          <!-- Today Expiring List -->
+          <section>
+            <div class="flex items-center justify-between px-1 mb-2.5">
+              <h2 class="text-[15px] font-bold text-[#191F28]">오늘 만료 목록</h2>
+              ${urgentSoon > 0 ? `<button onclick="goUrgentFilter()" class="text-[12px] font-semibold text-orange-600">D-3 임박 ${urgentSoon}장 &rsaquo;</button>` : ''}
+            </div>
+            ${todayItems.length === 0 ? `
+              <div class="card p-8 text-center">
+                <p class="text-3xl mb-2">🎉</p>
+                <p class="text-[14px] font-bold text-[#191F28]">오늘 만료되는 쿠폰이 없어요</p>
+                <p class="text-[12px] text-[#8B95A1] mt-1">전체 기프티콘은 아래 [보유 중] 탭에서 확인하실 수 있습니다.</p>
+                <button onclick="switchTab('active')" class="mt-4 px-4 py-2 rounded-xl bg-orange-50 text-orange-700 text-[12.5px] font-bold hover:bg-orange-100">보유 중 전체 보기</button>
+              </div>
+            ` : `
+              <div class="space-y-2.5">
+                ${todayItems.map(item => renderGifticonCard(item)).join('')}
+              </div>
+            `}
+          </section>
+        </div>
+      `;
+    }
+
+    function goUrgentFilter() {
+      catFilter = '임박(D-7)';
+      switchTab('active');
+    }
+
+    function quickGalleryRegister() {
+      openGiftModal();
+      setTimeout(() => {
+        const input = document.querySelector('#modal-panel input[type="file"][accept="image/*"]');
+        if (input) input.click();
+      }, 120);
+    }
+
+    function openSmsPasteModal() {
+      openModal(`
+        <div>
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="text-[17px] font-bold">💬 문자·카톡으로 바로 등록</h3>
+            <button onclick="closeModal()" class="text-[#8B95A1] hover:text-[#191F28] text-xl leading-none">&times;</button>
+          </div>
+          <p class="text-[12.5px] text-[#6B7684] mb-3">
+            받은 기프티콘 문자나 카카오톡 내용을 그대로 복사해 붙여넣으면 상품명·유효기간·금액·바코드 번호를 자동으로 추출합니다.
+          </p>
+          <form onsubmit="submitSmsPaste(event)" class="space-y-3">
+            <textarea id="sms-paste-text" rows="5" required placeholder="예시)&#10;[스타벅스] 아이스 아메리카노 T&#10;유효기간: 2027.01.15&#10;금액: 4,500원&#10;쿠폰번호: 9200 1234 5678" class="w-full px-3.5 py-2.5 rounded-xl border border-[#D1D6DB] text-[13px] focus:outline-none focus:ring-2 focus:ring-orange-400"></textarea>
+            <div class="grid grid-cols-2 gap-2.5">
+              <button type="button" onclick="closeModal()" class="py-3 rounded-xl bg-[#F2F4F6] text-[#4E5968] font-semibold text-[14px]">취소</button>
+              <button type="submit" class="py-3 rounded-xl bg-orange-500 text-white font-bold text-[14px] hover:bg-orange-600">분석 후 입력 화면으로</button>
+            </div>
+          </form>
+        </div>
+      `);
+      setTimeout(() => document.getElementById('sms-paste-text')?.focus(), 80);
+    }
+
+    function submitSmsPaste(e) {
+      e.preventDefault();
+      const raw = document.getElementById('sms-paste-text').value.trim();
+      if (!raw) return;
+      const p = parseGifticonText(raw);
+      openGiftModal();
+      setTimeout(() => {
+        if (p.name) document.getElementById('g-name').value = p.name;
+        if (p.brand) document.getElementById('g-brand').value = p.brand;
+        if (p.category) document.getElementById('g-cat').value = p.category;
+        if (p.expiryDate) document.getElementById('g-exp').value = p.expiryDate;
+        if (p.price) document.getElementById('g-price').value = p.price;
+        if (p.barcode) document.getElementById('g-barcode').value = p.barcode;
+        document.getElementById('g-memo').value = '문자에서 자동 등록됨';
+        showToast('문자 내용을 분석해 자동으로 채웠습니다!');
+      }, 60);
     }
 
     function renderActive() {
@@ -484,6 +712,21 @@
             </select>
           </div>
 
+          <!-- Multi-Card Checkout Bar -->
+          <div class="flex items-center justify-between gap-2">
+            <button onclick="toggleMultiSelectMode()" class="px-3 py-1.5 rounded-full text-[12px] font-bold transition ${multiSelectMode ? 'bg-[#191F28] text-white' : 'bg-white text-[#191F28] border border-[#E5E8EB] hover:bg-gray-50'}">
+              ${multiSelectMode ? '선택 모드 종료' : '🧾 여러 장 연속 결제'}
+            </button>
+            ${multiSelectMode ? `
+              <div class="flex items-center gap-1.5">
+                <button onclick="selectAllVisibleForCheckout()" class="text-[11.5px] font-semibold text-[#4E5968] bg-[#F2F4F6] px-2.5 py-1.5 rounded-full">전체 선택</button>
+                <button onclick="startMultiCheckout()" class="text-[12px] font-bold text-white bg-orange-500 px-3 py-1.5 rounded-full shadow-sm ${selectedGiftIds.length === 0 ? 'opacity-50' : ''}">
+                  결제 시작 (${selectedGiftIds.length}장)
+                </button>
+              </div>
+            ` : ''}
+          </div>
+
           <!-- Category Filter Chips -->
           <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
             ${filters.map(f => `
@@ -495,6 +738,26 @@
               + 카테고리
             </button>
           </div>
+
+          <!-- Brand Quick Filter Chips -->
+          ${(() => {
+            const bMap = {};
+            allActive.forEach(i => {
+              const b = (i.brand || '').trim();
+              if (b) bMap[b] = (bMap[b] || 0) + 1;
+            });
+            const brandEntries = Object.entries(bMap).sort((a, b) => b[1] - a[1]);
+            if (brandEntries.length === 0) return '';
+            if (brandFilter !== '전체' && !bMap[brandFilter]) brandFilter = '전체';
+            return `
+              <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                <button onclick="setBrandFilter('전체')" class="px-2.5 py-1 rounded-full text-[11px] font-semibold flex-shrink-0 transition ${brandFilter === '전체' ? 'bg-orange-500 text-white' : 'bg-[#F2F4F6] text-[#4E5968]'}">전체 사용처</button>
+                ${brandEntries.map(([b, cnt]) => `
+                  <button onclick="setBrandFilter('${escapeAttr(b)}')" class="px-2.5 py-1 rounded-full text-[11px] font-semibold flex-shrink-0 transition ${brandFilter === b ? 'bg-orange-500 text-white' : 'bg-white text-[#4E5968] border border-[#E5E8EB]'}">${escapeHtml(b)} (${cnt})</button>
+                `).join('')}
+              </div>
+            `;
+          })()}
 
           <!-- Gifticon Cards -->
           <div class="space-y-2.5" id="gifticon-list">
@@ -514,10 +777,17 @@
       const badge = formatDdayBadge(days);
       const thumb = item.image
         ? `<img src="${item.image}" alt="${escapeAttr(item.name)}" class="w-16 h-16 rounded-2xl object-cover border border-[#E5E8EB] flex-shrink-0" />`
-        : `<div class="w-16 h-16 rounded-2xl bg-[#F7F8FA] border border-[#E5E8EB] flex items-center justify-center text-2xl flex-shrink-0">${getCategoryEmoji(item.category)}</div>`;
+        : `<div class="w-16 h-16 rounded-2xl bg-[#F7F8FA] border border-[#E5E8EB] flex items-center justify-center overflow-hidden flex-shrink-0">${renderIconHtml(getGifticonIconValue(item), 'text-2xl', 'w-full h-full object-cover')}</div>`;
 
+      const isChecked = multiSelectMode && selectedGiftIds.includes(item.id);
+      const clickHandler = multiSelectMode ? `toggleSelectGift('${item.id}')` : `openViewerModal('${item.id}')`;
       return `
-        <article class="card p-3.5 flex gap-3 items-center cursor-pointer hover:border-orange-200 transition" onclick="openViewerModal('${item.id}')">
+        <article class="card p-3.5 flex gap-3 items-center cursor-pointer transition ${isChecked ? 'border-orange-500 ring-2 ring-orange-200 bg-orange-50/40' : 'hover:border-orange-200'}" onclick="${clickHandler}">
+          ${multiSelectMode ? `
+            <div class="w-6 h-6 rounded-full border-2 flex items-center justify-center flex-shrink-0 ${isChecked ? 'bg-orange-500 border-orange-500 text-white' : 'border-[#D1D6DB] bg-white text-transparent'}">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+            </div>
+          ` : ''}
           ${thumb}
           <div class="flex-1 min-w-0">
             <div class="flex items-center gap-1.5 flex-wrap">
@@ -527,7 +797,7 @@
             <p class="text-[14px] font-bold text-[#191F28] truncate mt-1">${escapeHtml(item.name)}</p>
             <div class="flex items-center justify-between gap-2 mt-0.5">
               <span class="text-[11.5px] text-[#6B7684] truncate">${escapeHtml(item.brand || '브랜드 미입력')} · ~${formatDateShort(item.expiryDate)}</span>
-              <span class="text-[13px] font-bold text-orange-600 flex-shrink-0">${formatWon(item.price)}</span>
+              <span class="text-[12.5px] font-bold ${Number(item.price) > 0 ? 'text-orange-600' : 'text-[#8B95A1]'} flex-shrink-0">${item.originalPrice && item.price < item.originalPrice ? '잔액 ' : ''}${Number(item.price) > 0 ? formatWon(item.price) : '교환권'}</span>
             </div>
           </div>
         </article>
@@ -680,8 +950,8 @@
             ` : usedItems.map(item => `
               <article class="card p-3.5 flex items-center justify-between gap-3">
                 <div class="flex items-center gap-3 min-w-0">
-                  <div class="w-11 h-11 rounded-xl bg-gray-100 flex items-center justify-center text-lg opacity-70 flex-shrink-0">
-                    ${getCategoryEmoji(item.category)}
+                  <div class="w-11 h-11 rounded-xl bg-gray-100 flex items-center justify-center overflow-hidden opacity-75 flex-shrink-0">
+                    ${renderIconHtml(getGifticonIconValue(item), 'text-lg', 'w-full h-full object-cover')}
                   </div>
                   <div class="min-w-0">
                     <p class="text-[14px] font-semibold text-[#6B7684] line-through truncate">${escapeHtml(item.name)}</p>
@@ -754,6 +1024,48 @@
           </section>
 
           <section class="card p-4">
+            <h2 class="text-[14px] font-bold text-[#191F28] mb-3">사용처(브랜드)별 보유 현황</h2>
+            ${(() => {
+              const bStats = {};
+              activeItems.forEach(i => {
+                const b = (i.brand || '미지정').trim();
+                if (!bStats[b]) bStats[b] = { count: 0, sum: 0 };
+                bStats[b].count++;
+                bStats[b].sum += Number(i.price) || 0;
+              });
+              const rows = Object.entries(bStats).sort((a, b) => b[1].count - a[1].count || b[1].sum - a[1].sum);
+              if (rows.length === 0) return '<p class="text-[12.5px] text-[#8B95A1] text-center py-4">보유 중인 기프티콘이 없습니다.</p>';
+              return `<div class="space-y-2">${rows.map(([b, v]) => `
+                <div class="flex items-center justify-between bg-[#F7F8FA] rounded-xl px-3.5 py-2.5">
+                  <span class="text-[13px] font-semibold text-[#191F28] truncate">${escapeHtml(b)}</span>
+                  <span class="text-[12.5px] font-bold text-orange-600 flex-shrink-0">${v.count}장${v.sum > 0 ? ' · ' + formatWon(v.sum) : ''}</span>
+                </div>
+              `).join('')}</div>`;
+            })()}
+          </section>
+
+          <section class="card p-4">
+            <h2 class="text-[14px] font-bold text-[#191F28] mb-3">출처별 통계 (보유+사용 완료)</h2>
+            ${(() => {
+              const sStats = {};
+              state.items.forEach(i => {
+                const src = (i.source || '미지정').trim();
+                if (!sStats[src]) sStats[src] = { count: 0, sum: 0 };
+                sStats[src].count++;
+                sStats[src].sum += Number(i.price) || 0;
+              });
+              const rows = Object.entries(sStats).sort((a, b) => b[1].sum - a[1].sum || b[1].count - a[1].count);
+              if (rows.length === 0) return '<p class="text-[12.5px] text-[#8B95A1] text-center py-4">등록된 기프티콘이 없습니다.</p>';
+              return `<div class="space-y-2">${rows.map(([src, v]) => `
+                <div class="flex items-center justify-between bg-[#F7F8FA] rounded-xl px-3.5 py-2.5">
+                  <span class="text-[13px] font-semibold text-[#191F28] truncate">${escapeHtml(src)}</span>
+                  <span class="text-[12.5px] font-bold text-emerald-700 flex-shrink-0">${v.count}장${v.sum > 0 ? ' · ' + formatWon(v.sum) : ''}</span>
+                </div>
+              `).join('')}</div>`;
+            })()}
+          </section>
+
+          <section class="card p-4">
             <h2 class="text-[14px] font-bold text-[#191F28] mb-3">카테고리별 보유 비중</h2>
             ${catLabels.length === 0 ? `
               <p class="text-[13px] text-[#8B95A1] text-center py-8">보유 중인 기프티콘이 없습니다.</p>
@@ -807,7 +1119,8 @@
       if (activeTab !== 'stats') destroyChart();
       renderHeader();
       renderNav();
-      if (activeTab === 'active') renderActive();
+      if (activeTab === 'today') renderToday();
+      else if (activeTab === 'active') renderActive();
       else if (activeTab === 'calendar') renderCalendar();
       else if (activeTab === 'used') renderUsed();
       else renderStats();
@@ -821,6 +1134,11 @@
 
     function setCatFilter(cat) {
       catFilter = cat;
+      renderActive();
+    }
+
+    function setBrandFilter(brand) {
+      brandFilter = brand;
       renderActive();
     }
 
@@ -853,6 +1171,9 @@
       root.classList.remove('flex');
       pendingImageData = '';
       pendingOcrImageData = '';
+      pendingIcon = '';
+      iconManuallyPicked = false;
+      voiceUserStopped = true;
       if (activeRecognition) { try { activeRecognition.stop(); } catch (e) {} activeRecognition = null; }
     }
 
@@ -875,7 +1196,7 @@
                 <span class="text-[10.5px] font-semibold px-2 py-0.5 rounded-md ${getCategoryBadgeClass(item.category)}">${escapeHtml(item.category)}</span>
               </div>
               <h3 class="text-[18px] font-bold text-[#191F28] mt-1.5">${escapeHtml(item.name)}</h3>
-              <p class="text-[12.5px] text-[#6B7684]">${escapeHtml(item.brand || '브랜드 미입력')} · ~${formatDateShort(item.expiryDate)} · ${formatWon(item.price)}</p>
+              <p class="text-[12.5px] text-[#6B7684]">${escapeHtml(item.brand || '브랜드 미입력')} · ~${formatDateShort(item.expiryDate)}${Number(item.price) > 0 ? ' · ' + formatWon(item.price) : ''}</p>
             </div>
             <button onclick="closeModal()" class="text-[#8B95A1] hover:text-[#191F28] text-2xl leading-none">&times;</button>
           </div>
@@ -886,7 +1207,7 @@
             </div>
           ` : (item.barcode ? '' : `
             <div class="bg-[#F7F8FA] rounded-2xl py-8 mb-3 flex flex-col items-center justify-center border border-dashed border-[#D1D6DB]">
-              <span class="text-5xl">${getCategoryEmoji(item.category)}</span>
+              ${renderIconHtml(getGifticonIconValue(item), 'text-5xl', 'w-20 h-20 object-cover rounded-2xl shadow-sm')}
               <p class="text-[12px] text-[#8B95A1] mt-2">등록된 이미지나 바코드 번호 없음</p>
             </div>
           `)}
@@ -906,9 +1227,32 @@
 
           ${item.memo ? `<p class="text-[12.5px] text-[#4E5968] bg-orange-50/70 rounded-xl px-3 py-2 mb-4">📝 ${escapeHtml(item.memo)}</p>` : ''}
 
+          ${item.usageLogs && item.usageLogs.length > 0 ? `
+            <div class="bg-[#F7F8FA] rounded-xl p-2.5 mb-3 text-[11.5px] text-[#4E5968]">
+              <p class="font-semibold text-[#191F28] mb-1">분할 사용 내역 (원래 ${formatWon(item.originalPrice || item.price)})</p>
+              ${item.usageLogs.map(l => `<div class="flex justify-between"><span>${escapeHtml(l.date)}</span><span class="font-bold text-orange-600">-${formatWon(l.amount)}</span></div>`).join('')}
+            </div>
+          ` : ''}
+
           <div class="grid grid-cols-2 gap-2">
-            <button onclick="markUsed('${item.id}')" class="col-span-2 py-3.5 rounded-xl bg-orange-500 text-white font-bold text-[15px] hover:bg-orange-600 active:scale-[0.99] transition">
-              사용 완료 처리하기
+            ${(item.barcode || item.image) ? `
+              <button onclick="openCheckoutMode('${item.id}')" class="col-span-2 py-3 rounded-xl bg-[#191F28] text-white font-bold text-[14px] hover:bg-black active:scale-[0.99] transition">
+                🔍 매장 결제 모드 (바코드 크게 보기)
+              </button>
+            ` : ''}
+            <button onclick="markUsed('${item.id}')" class="${Number(item.price) > 0 ? '' : 'col-span-2 '}py-3 rounded-xl bg-orange-500 text-white font-bold text-[14px] hover:bg-orange-600 active:scale-[0.99] transition">
+              사용 완료
+            </button>
+            ${Number(item.price) > 0 ? `
+              <button onclick="openDeductModal('${item.id}')" class="py-3 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[14px] hover:bg-emerald-100 active:scale-[0.99] transition">
+                💸 잔액 차감
+              </button>
+            ` : ''}
+            <button onclick="shareGifticon('${item.id}')" class="py-2.5 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 font-bold text-[12.5px] hover:bg-amber-100">
+              🎁 선물하기
+            </button>
+            <button onclick="downloadCalendarAlert('${item.id}')" class="py-2.5 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 font-bold text-[12.5px] hover:bg-blue-100">
+              🔔 캘린더 알림
             </button>
             <button onclick="openGiftModal('${item.id}')" class="py-2.5 rounded-xl bg-[#F2F4F6] text-[#4E5968] font-semibold text-[13.5px]">수정</button>
             <button onclick="deleteGifticon('${item.id}')" class="py-2.5 rounded-xl bg-red-50 text-red-600 font-semibold text-[13.5px]">삭제</button>
@@ -938,6 +1282,12 @@
     function openGiftModal(id = null) {
       const existing = id ? state.items.find(i => i.id === id) : null;
       pendingImageData = existing ? (existing.image || '') : '';
+      pendingIcon = existing ? (existing.icon || '') : '';
+      if (!pendingIcon && existing && existing.brand) {
+        const bKey = normalizeBrandKey(existing.brand);
+        if (state.brandIcons && state.brandIcons[bKey]) pendingIcon = state.brandIcons[bKey];
+      }
+      iconManuallyPicked = false;
 
       openModal(`
         <div>
@@ -946,10 +1296,16 @@
             <button onclick="closeModal()" class="text-[#8B95A1] hover:text-[#191F28] text-xl leading-none">&times;</button>
           </div>
           <div class="mb-3">
-            <button type="button" id="voice-btn" onclick="startVoiceInput()" class="w-full py-2.5 px-3 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold text-[13px] flex items-center justify-center gap-2 hover:bg-indigo-100 active:scale-[0.99] transition">
-              <span>🎤</span>
-              <span id="voice-btn-text">음성으로 말해서 자동 입력</span>
-            </button>
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" id="voice-btn" onclick="startVoiceInput()" class="py-2.5 px-2.5 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold text-[12px] flex items-center justify-center gap-1.5 hover:bg-indigo-100 active:scale-[0.99] transition">
+                <span>🎤</span>
+                <span id="voice-btn-text">음성 입력</span>
+              </button>
+              <button type="button" onclick="openSmsPasteModal()" class="py-2.5 px-2.5 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 font-semibold text-[12px] flex items-center justify-center gap-1.5 hover:bg-blue-100 active:scale-[0.99] transition">
+                <span>💬</span>
+                <span>문자 붙여넣기</span>
+              </button>
+            </div>
             <p id="voice-status" class="hidden text-[11.5px] text-indigo-700 bg-indigo-50/70 rounded-lg px-3 py-1.5 mt-1.5"></p>
           </div>
           <form onsubmit="submitGift(event, '${existing ? existing.id : ''}')" class="space-y-3">
@@ -975,6 +1331,10 @@
               <button type="button" id="ocr-retry-btn" onclick="runOcrOnCurrentImage()" class="${pendingImageData ? '' : 'hidden '}mt-1.5 w-full py-1.5 rounded-lg bg-[#F7F8FA] text-[#4E5968] border border-[#E5E8EB] text-[11.5px] font-semibold hover:bg-gray-100">
                 🔍 이미지에서 정보 다시 자동 입력
               </button>
+              <div class="mt-1 flex justify-end">
+                <button type="button" onclick="toggleOcrRawText()" class="text-[10.5px] text-[#8B95A1] underline">인식된 원문 보기</button>
+              </div>
+              <pre id="ocr-raw-preview" class="hidden mt-1.5 max-h-24 overflow-y-auto bg-[#F7F8FA] border border-[#E5E8EB] rounded-lg p-2 text-[10.5px] text-[#4E5968] whitespace-pre-wrap"></pre>
             </div>
 
             <div>
@@ -985,7 +1345,7 @@
             <div class="grid grid-cols-2 gap-2.5">
               <div>
                 <label class="block text-[12px] font-semibold text-[#4E5968] mb-1">브랜드</label>
-                <input id="g-brand" value="${existing ? escapeAttr(existing.brand || '') : ''}" placeholder="예: 스타벅스" class="w-full px-3.5 py-2.5 rounded-xl border border-[#D1D6DB] text-[14px]" />
+                <input id="g-brand" oninput="onBrandInputIconSync(this.value)" value="${existing ? escapeAttr(existing.brand || '') : ''}" placeholder="예: 스타벅스" class="w-full px-3.5 py-2.5 rounded-xl border border-[#D1D6DB] text-[14px]" />
               </div>
               <div>
                 <div class="flex items-center justify-between mb-1">
@@ -998,14 +1358,32 @@
               </div>
             </div>
 
+            <!-- Icon Picker -->
+            <div>
+              <div class="flex items-center justify-between mb-1.5">
+                <label class="block text-[12px] font-semibold text-[#4E5968]">아이콘 선택 (같은 사용처 자동 적용)</label>
+                <span id="icon-auto-hint" class="text-[10.5px] font-semibold text-orange-600"></span>
+              </div>
+              <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1" id="icon-picker-row">
+                <button type="button" onclick="selectGiftIcon('')" data-icon="" class="icon-choice-btn w-9 h-9 rounded-xl border flex items-center justify-center text-[11px] font-bold flex-shrink-0 transition ${!pendingIcon ? 'bg-orange-500 text-white border-orange-500' : 'bg-[#F7F8FA] text-[#6B7684] border-[#E5E8EB]'}">자동</button>
+                <label title="갤러리 사진으로 아이콘 설정" class="w-9 h-9 rounded-xl border flex items-center justify-center text-[14px] flex-shrink-0 cursor-pointer transition ${isImageIcon(pendingIcon) ? 'border-orange-500 ring-1 ring-orange-400 bg-orange-50 overflow-hidden' : 'bg-[#F7F8FA] border-[#E5E8EB] hover:bg-gray-100'}" id="gallery-icon-label">
+                  ${isImageIcon(pendingIcon) ? `<img src="${pendingIcon}" class="w-full h-full object-cover" />` : '📷'}
+                  <input type="file" accept="image/*" onchange="handleGalleryIconUpload(event)" class="hidden" />
+                </label>
+                ${UNIQUE_ICON_CHOICES.map(ic => `
+                  <button type="button" onclick="selectGiftIcon('${ic}')" data-icon="${ic}" class="icon-choice-btn w-9 h-9 rounded-xl border flex items-center justify-center text-lg flex-shrink-0 transition ${pendingIcon === ic ? 'bg-orange-50 border-orange-500 ring-1 ring-orange-400' : 'bg-white border-[#E5E8EB] hover:bg-gray-50'}">${ic}</button>
+                `).join('')}
+              </div>
+            </div>
+
             <div class="grid grid-cols-2 gap-2.5">
               <div>
                 <label class="block text-[12px] font-semibold text-[#4E5968] mb-1">유효기간</label>
                 <input id="g-exp" type="date" required value="${existing ? existing.expiryDate : addDaysStr(30)}" class="w-full px-3 py-2.5 rounded-xl border border-[#D1D6DB] text-[14px]" />
               </div>
               <div>
-                <label class="block text-[12px] font-semibold text-[#4E5968] mb-1">금액 (원)</label>
-                <input id="g-price" type="number" min="0" required value="${existing ? existing.price : ''}" placeholder="4500" class="w-full px-3.5 py-2.5 rounded-xl border border-[#D1D6DB] text-[14px]" />
+                <label class="block text-[12px] font-semibold text-[#4E5968] mb-1">금액 (원, 선택)</label>
+                <input id="g-price" type="number" min="0" value="${existing && existing.price > 0 ? existing.price : ''}" placeholder="없으면 비워두기" class="w-full px-3.5 py-2.5 rounded-xl border border-[#D1D6DB] text-[14px]" />
               </div>
             </div>
 
@@ -1014,6 +1392,19 @@
               <input id="g-barcode" value="${existing ? escapeAttr(existing.barcode || '') : ''}" placeholder="숫자 또는 코드 입력" class="w-full px-3.5 py-2.5 rounded-xl border border-[#D1D6DB] text-[14px]" />
             </div>
 
+            <div>
+              <label class="block text-[12px] font-semibold text-[#4E5968] mb-1">출처 (선택)</label>
+              <input id="g-source" list="source-suggestions" value="${existing ? escapeAttr(existing.source || '') : ''}" placeholder="예: 캐시워크, 비트버니, 선물 받음" class="w-full px-3.5 py-2.5 rounded-xl border border-[#D1D6DB] text-[14px]" />
+              <datalist id="source-suggestions">
+                <option value="캐시워크"></option>
+                <option value="토스 만보기"></option>
+                <option value="비트버니"></option>
+                <option value="네이버페이"></option>
+                <option value="패널파워"></option>
+                <option value="선물 받음"></option>
+                <option value="직접 구매"></option>
+              </datalist>
+            </div>
             <div>
               <label class="block text-[12px] font-semibold text-[#4E5968] mb-1">메모 (선택)</label>
               <input id="g-memo" value="${existing ? escapeAttr(existing.memo || '') : ''}" placeholder="예: 캐시워크 교환, 친구 선물" class="w-full px-3.5 py-2.5 rounded-xl border border-[#D1D6DB] text-[14px]" />
@@ -1072,92 +1463,190 @@
         }
       }
 
-      // Clean product name from spoken price/date phrases
+      // Extract spoken coupon / barcode number (also supports 8~24 digits with spaces/dashes, or preceded by 번호/바코드/쿠폰번호)
+      if (!parsed.barcode) {
+        const kwMatch = text.match(/(?:쿠폰\s*번호|바코드\s*번호|바코드|쿠폰\s*코드|교환\s*번호|번호)\s*[:는은]?\s*([\d\s-]{6,30})/);
+        if (kwMatch) {
+          const digits = kwMatch[1].replace(/\D/g, '');
+          if (digits.length >= 6 && digits.length <= 24) {
+            parsed.barcode = digits.replace(/(.{4})/g, '$1 ').trim();
+          }
+        }
+      }
+      if (!parsed.barcode) {
+        // Fallback: any standalone long digit sequence (8+ digits ignoring spaces/dashes)
+        const seqMatches = text.match(/(?:\d[\s-]?){8,24}\d/g) || [];
+        const cleanSeq = seqMatches
+          .map(s => s.replace(/\D/g, ''))
+          .filter(d => d.length >= 8 && d.length <= 24)
+          .sort((a, b) => b.length - a.length)[0];
+        if (cleanSeq) {
+          parsed.barcode = cleanSeq.replace(/(.{4})/g, '$1 ').trim();
+        }
+      }
+
+      // Clean product name from spoken price, date, and coupon/barcode phrases
       let nameClean = text
         .replace(/20[2-3]\d\s*년\s*\d{1,2}\s*월\s*\d{1,2}\s*일/g, '')
         .replace(/다음\s*달\s*\d{1,2}\s*일/g, '')
         .replace(/\d{1,2}\s*월\s*\d{1,2}\s*일/g, '')
         .replace(/(\d+\s*만\s*(?:\d+\s*천)?|\d+\s*천|[\d,]+)\s*원(?:짜리|권)?/g, '')
-        .replace(/(유효기간|까지|내일|모레|오늘)/g, '')
+        .replace(/(?:쿠폰\s*번호|바코드\s*번호|바코드|쿠폰\s*코드|교환\s*번호|번호)\s*[:는은]?\s*[\d\s-]*/g, '')
+        .replace(/(?:\d[\s-]?){6,24}\d/g, '')
+        .replace(/(유효기간|만료일|까지|내일|모레|오늘|번호|쿠폰번호|바코드)/g, '')
         .replace(/\s+/g, ' ')
         .trim();
       if (parsed.brand && nameClean.startsWith(parsed.brand)) {
         nameClean = nameClean.slice(parsed.brand.length).trim();
       }
       if (nameClean.length >= 2) parsed.name = nameClean;
+      else parsed.name = '';
 
       return parsed;
+    }
+
+     function applyVoiceTranscript(fullText) {
+      const transcript = String(fullText || '').trim();
+      const statusEl = document.getElementById('voice-status');
+      if (!transcript) {
+        if (statusEl) {
+          statusEl.classList.remove('hidden');
+          statusEl.textContent = '인식된 내용이 없습니다. 다시 말씀해 주세요.';
+        }
+        return;
+      }
+      const p = parseKoreanVoice(transcript);
+      const filled = [];
+      const nameEl = document.getElementById('g-name');
+      const brandEl = document.getElementById('g-brand');
+      const catEl = document.getElementById('g-cat');
+      const expEl = document.getElementById('g-exp');
+      const priceEl = document.getElementById('g-price');
+      const barEl = document.getElementById('g-barcode');
+      if (p.name && nameEl) { nameEl.value = p.name; filled.push('상품명'); }
+      if (p.brand && brandEl) { brandEl.value = p.brand; filled.push('브랜드'); } onBrandInputIconSync(brandEl.value);
+      if (p.category && catEl) { catEl.value = p.category; filled.push('카테고리'); }
+      if (p.expiryDate && expEl) { expEl.value = p.expiryDate; filled.push('유효기간'); }
+      if (p.price && priceEl) { priceEl.value = p.price; filled.push('금액'); }
+      if (p.barcode && barEl) { barEl.value = p.barcode; filled.push('쿠폰번호'); }
+      if (statusEl) {
+        statusEl.classList.remove('hidden');
+        statusEl.textContent = `인식 완료: "${transcript}" → ${filled.length ? filled.join(', ') + ' 입력됨' : '내용을 확인해 주세요'}`;
+      }
+      showToast('음성으로 자동 입력했습니다!');
+    }
+
+    function stopVoiceInput(applyNow = true) {
+      voiceUserStopped = true;
+      const btnText = document.getElementById('voice-btn-text');
+      const btn = document.getElementById('voice-btn');
+      if (activeRecognition) {
+        try { activeRecognition.stop(); } catch (e) {}
+        activeRecognition = null;
+      }
+      if (btnText) btnText.textContent = '음성 입력';
+      if (btn) {
+        btn.classList.remove('bg-red-50', 'text-red-700', 'border-red-300');
+        btn.classList.add('bg-indigo-50', 'text-indigo-700', 'border-indigo-200');
+      }
+      if (applyNow && voiceFinalText.trim()) {
+        applyVoiceTranscript(voiceFinalText);
+      }
+    }
+
+    function createAndStartRecognizer() {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      const statusEl = document.getElementById('voice-status');
+      const rec = new SR();
+      rec.lang = 'ko-KR';
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.maxAlternatives = 1;
+      activeRecognition = rec;
+
+      rec.onresult = (event) => {
+        let interim = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const piece = event.results[i][0] ? event.results[i][0].transcript : '';
+          if (event.results[i].isFinal) {
+            voiceFinalText = (voiceFinalText + ' ' + piece).replace(/\s+/g, ' ').trim();
+          } else {
+            interim += ' ' + piece;
+          }
+        }
+        const combined = (voiceFinalText + ' ' + interim).replace(/\s+/g, ' ').trim();
+        if (statusEl) {
+          statusEl.classList.remove('hidden');
+          statusEl.textContent = `듣는 중: "${combined}" (다 말하면 버튼 누르기)`;
+        }
+      };
+
+      rec.onerror = (event) => {
+        // Ignore harmless no-speech timeout while user is still pausing/thinking
+        if (event && (event.error === 'no-speech' || event.error === 'aborted')) return;
+        if (event && (event.error === 'not-allowed' || event.error === 'service-not-allowed')) {
+          voiceUserStopped = true;
+          stopVoiceInput(false);
+          if (statusEl) {
+            statusEl.classList.remove('hidden');
+            statusEl.textContent = '마이크 권한이 차단되어 있습니다. 크롬 주소창 왼쪽 설정에서 마이크를 허용해 주세요.';
+          }
+        }
+      };
+
+      rec.onend = () => {
+        // On Galaxy Chrome, SpeechRecognition sometimes ends automatically after a pause.
+        // Auto-restart until the user explicitly taps the Stop/Done button!
+        if (!voiceUserStopped && document.getElementById('voice-btn')) {
+          setTimeout(() => {
+            if (!voiceUserStopped && document.getElementById('voice-btn')) {
+              try { createAndStartRecognizer(); } catch (e) { stopVoiceInput(true); }
+            }
+          }, 150);
+        } else {
+          activeRecognition = null;
+        }
+      };
+
+      rec.start();
     }
 
     function startVoiceInput() {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
       const btnText = document.getElementById('voice-btn-text');
+      const btn = document.getElementById('voice-btn');
       const statusEl = document.getElementById('voice-status');
       if (!SR) {
         showToast('이 브라우저에서는 음성 인식을 지원하지 않습니다. 크롬을 사용해 주세요.');
         return;
       }
-      if (activeRecognition) {
-        try { activeRecognition.stop(); } catch (e) {}
-        activeRecognition = null;
-        if (btnText) btnText.textContent = '음성으로 말해서 자동 입력';
+      // If currently listening, tapping again stops & applies everything spoken
+      if (activeRecognition || !voiceUserStopped && btnText && btnText.textContent.includes('완료')) {
+        stopVoiceInput(true);
         return;
       }
       try {
-        const rec = new SR();
-        rec.lang = 'ko-KR';
-        rec.interimResults = false;
-        rec.maxAlternatives = 1;
-        activeRecognition = rec;
-        if (btnText) btnText.textContent = '듣는 중... (탭하면 중지)';
+        voiceUserStopped = false;
+        voiceFinalText = '';
+        if (btnText) btnText.textContent = '다 말하면 누르기 (완료)';
+        if (btn) {
+          btn.classList.remove('bg-indigo-50', 'text-indigo-700', 'border-indigo-200');
+          btn.classList.add('bg-red-50', 'text-red-700', 'border-red-300');
+        }
         if (statusEl) {
           statusEl.classList.remove('hidden');
-          statusEl.textContent = '예: "스타벅스 아메리카노 4500원 3월 15일"';
+          statusEl.textContent = '듣고 있어요! 쉬엄쉬엄 말해도 안 꺼집니다. (예: "스타벅스 아메리카노 4500원 3월 15일")';
         }
-
-        rec.onresult = (event) => {
-          const transcript = event.results && event.results[0] && event.results[0][0]
-            ? event.results[0][0].transcript
-            : '';
-          if (!transcript) return;
-          const p = parseKoreanVoice(transcript);
-          const filled = [];
-          const nameEl = document.getElementById('g-name');
-          const brandEl = document.getElementById('g-brand');
-          const catEl = document.getElementById('g-cat');
-          const expEl = document.getElementById('g-exp');
-          const priceEl = document.getElementById('g-price');
-          if (p.name && nameEl) { nameEl.value = p.name; filled.push('상품명'); }
-          if (p.brand && brandEl) { brandEl.value = p.brand; filled.push('브랜드'); }
-          if (p.category && catEl) { catEl.value = p.category; filled.push('카테고리'); }
-          if (p.expiryDate && expEl) { expEl.value = p.expiryDate; filled.push('유효기간'); }
-          if (p.price && priceEl) { priceEl.value = p.price; filled.push('금액'); }
-          if (statusEl) {
-            statusEl.textContent = `인식됨: "${transcript}" → ${filled.length ? filled.join(', ') + ' 입력 완료' : '내용을 확인해 주세요'}`;
-          }
-          showToast('음성으로 자동 입력했습니다!');
-        };
-
-        rec.onerror = () => {
-          if (statusEl) {
-            statusEl.classList.remove('hidden');
-            statusEl.textContent = '음성을 듣지 못했습니다. 마이크 권한을 확인하고 다시 눌러주세요.';
-          }
-        };
-
-        rec.onend = () => {
-          activeRecognition = null;
-          if (btnText) btnText.textContent = '음성으로 말해서 자동 입력';
-        };
-
-        rec.start();
+        createAndStartRecognizer();
       } catch (e) {
-        activeRecognition = null;
+        stopVoiceInput(false);
         showToast('음성 인식을 시작할 수 없습니다.');
       }
     }
 
-    let pendingOcrImageData = '';
+   let pendingOcrImageData = '';
+    let pendingRawOcrCanvas = null;
+    let lastOcrRawText = '';
 
     function handleImageUpload(event) {
       const file = event.target.files && event.target.files[0];
@@ -1166,17 +1655,43 @@
       reader.onload = (e) => {
         const img = new Image();
         img.onload = () => {
-          // Higher resolution copy strictly for better OCR accuracy
-          const ocrMax = 1280;
+          // Higher resolution preprocessed copy strictly for better OCR accuracy
+          const ocrMax = 1600;
           let ow = img.width, oh = img.height;
           if (ow > ocrMax || oh > ocrMax) {
             if (ow >= oh) { oh = Math.round(oh * ocrMax / ow); ow = ocrMax; }
             else { ow = Math.round(ow * ocrMax / oh); oh = ocrMax; }
+          } else if (ow < 900 && oh < 900) {
+            // Upscale small screenshots for sharper Tesseract reading
+            const scale = Math.min(2, 1000 / Math.max(ow, oh));
+            ow = Math.round(ow * scale);
+            oh = Math.round(oh * scale);
           }
           const oc = document.createElement('canvas');
           oc.width = ow; oc.height = oh;
-          oc.getContext('2d').drawImage(img, 0, 0, ow, oh);
-          pendingOcrImageData = oc.toDataURL('image/jpeg', 0.9);
+          const octx = oc.getContext('2d');
+          octx.drawImage(img, 0, 0, ow, oh);
+          // Save color version for native BarcodeDetector
+          pendingRawOcrCanvas = oc;
+          // Create grayscale + contrast-boosted copy for Tesseract
+          const gc = document.createElement('canvas');
+          gc.width = ow; gc.height = oh;
+          const gctx = gc.getContext('2d');
+          gctx.drawImage(oc, 0, 0);
+          try {
+            const imgData = gctx.getImageData(0, 0, ow, oh);
+            const d = imgData.data;
+            for (let i = 0; i < d.length; i += 4) {
+              const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+              // Boost contrast gently so light grey expiry dates pop cleanly
+              let c = (gray - 128) * 1.45 + 128;
+              if (c < 0) c = 0;
+              if (c > 255) c = 255;
+              d[i] = d[i + 1] = d[i + 2] = c;
+            }
+            gctx.putImageData(imgData, 0, 0);
+          } catch (err) {}
+          pendingOcrImageData = gc.toDataURL('image/png');
 
           // Smaller compressed copy for localStorage persistence
           const maxDim = 720;
@@ -1206,6 +1721,8 @@
     function clearPendingImage() {
       pendingImageData = '';
       pendingOcrImageData = '';
+      pendingRawOcrCanvas = null;
+      lastOcrRawText = '';
       const box = document.getElementById('img-preview-box');
       if (box) box.innerHTML = `<span class="text-xl text-[#8B95A1]">🖼️</span>`;
       document.getElementById('ocr-status')?.classList.add('hidden');
@@ -1229,6 +1746,14 @@
       progEl.textContent = progress;
     }
 
+    function normalizeOcrDigits(str) {
+      return String(str || '')
+        .replace(/[Oo]/g, '0')
+        .replace(/[Il|]/g, '1')
+        .replace(/[Ss]/g, '5')
+        .replace(/[Bb]/g, '8');
+    }
+
     function parseGifticonText(rawText) {
       const text = String(rawText || '').replace(/\r/g, '');
       const lines = text.split('\n').map(l => l.trim()).filter(l => l.length >= 2);
@@ -1236,7 +1761,7 @@
 
       const result = { name: '', brand: '', category: '', expiryDate: '', price: '', barcode: '' };
 
-      // 1. Known brands & inferred categories
+      // 1. Expanded Korean brands & inferred categories
       const knownBrands = [
         { k: ['스타벅스', 'starbucks', '스벅'], b: '스타벅스', c: '카페' },
         { k: ['메가커피', '메가mgc', 'mega'], b: '메가MGC커피', c: '카페' },
@@ -1246,6 +1771,9 @@
         { k: ['빽다방'], b: '빽다방', c: '카페' },
         { k: ['할리스', 'hollys'], b: '할리스', c: '카페' },
         { k: ['공차', 'gongcha'], b: '공차', c: '카페' },
+        { k: ['폴바셋', 'paul bassett'], b: '폴바셋', c: '카페' },
+        { k: ['엔제리너스', 'angel-in-us'], b: '엔제리너스', c: '카페' },
+        { k: ['설빙'], b: '설빙', c: '카페' },
         { k: ['배스킨라빈스', '베스킨라빈스', 'baskin'], b: '배스킨라빈스', c: '카페' },
         { k: ['cu', '씨유'], b: 'CU 편의점', c: '편의점' },
         { k: ['gs25', '지에스25'], b: 'GS25', c: '편의점' },
@@ -1255,13 +1783,27 @@
         { k: ['bhc', '비에이치씨'], b: 'BHC', c: '치킨/피자' },
         { k: ['교촌'], b: '교촌치킨', c: '치킨/피자' },
         { k: ['굽네'], b: '굽네치킨', c: '치킨/피자' },
+        { k: ['네네치킨'], b: '네네치킨', c: '치킨/피자' },
         { k: ['도미노'], b: '도미노피자', c: '치킨/피자' },
+        { k: ['피자헛'], b: '피자헛', c: '치킨/피자' },
+        { k: ['파파존스'], b: '파파존스', c: '치킨/피자' },
         { k: ['파리바게뜨', '파리바게트'], b: '파리바게뜨', c: '외식' },
         { k: ['뚜레쥬르'], b: '뚜레쥬르', c: '외식' },
-        { k: ['맥도날드', '버거킹', '롯데리아', '맘스터치'], b: '버거/패스트푸드', c: '외식' },
+        { k: ['던킨'], b: '던킨', c: '외식' },
+        { k: ['맥도날드'], b: '맥도날드', c: '외식' },
+        { k: ['버거킹'], b: '버거킹', c: '외식' },
+        { k: ['롯데리아'], b: '롯데리아', c: '외식' },
+        { k: ['맘스터치'], b: '맘스터치', c: '외식' },
+        { k: ['서브웨이', 'subway'], b: '서브웨이', c: '외식' },
+        { k: ['아웃백', '빕스'], b: '패밀리레스토랑', c: '외식' },
         { k: ['네이버페이', 'naver pay'], b: '네이버페이', c: '상품권' },
         { k: ['올리브영', 'olive young'], b: '올리브영', c: '상품권' },
-        { k: ['다이소', '신세계', '해피콘', '컬쳐랜드'], b: '모바일 상품권', c: '상품권' }
+        { k: ['배달의민족', '배민'], b: '배달의민족', c: '상품권' },
+        { k: ['요기요'], b: '요기요', c: '상품권' },
+        { k: ['다이소'], b: '다이소', c: '상품권' },
+        { k: ['신세계', '이마트', '롯데마트', '홈플러스'], b: '마트/백화점 상품권', c: '상품권' },
+        { k: ['해피콘', '컬쳐랜드', '구글플레이'], b: '모바일 상품권', c: '상품권' },
+        { k: ['cgv', '메가박스', '롯데시네마'], b: '영화관', c: '기타' }
       ];
       const lower = compact.toLowerCase();
       for (const item of knownBrands) {
@@ -1272,61 +1814,125 @@
         }
       }
 
-      // 2. Expiry date (YYYY.MM.DD / YYYY-MM-DD / YYYY/MM/DD / YYYY년 MM월 DD일)
-      const dateRegex = /(20[2-3]\d)\s*[.\-/년]\s*(0?[1-9]|1[0-2])\s*[.\-/월]\s*(0?[1-9]|[12]\d|3[01])\s*일?/g;
-      const dates = [];
-      let dm;
-      while ((dm = dateRegex.exec(compact)) !== null) {
-        const y = dm[1];
-        const m = String(dm[2]).padStart(2, '0');
-        const d = String(dm[3]).padStart(2, '0');
-        dates.push(`${y}-${m}-${d}`);
-      }
-      if (dates.length > 0) {
-        // Pick the latest valid-looking date (usually the expiry date on gifticons)
-        dates.sort();
-        result.expiryDate = dates[dates.length - 1];
+      // 2. Smart expiry date detection (prioritize lines containing expiry keywords + support 2-digit years)
+      const dateRe4 = /(20[2-3]\d)\s*[.\-/년\s]\s*(0?[1-9]|1[0-2])\s*[.\-/월\s]\s*(0?[1-9]|[12]\d|3[01])\s*일?/g;
+      const dateRe2 = /\b(2[5-9]|3[0-5])\s*[.\-/년]\s*(0?[1-9]|1[0-2])\s*[.\-/월]\s*(0?[1-9]|[12]\d|3[01])\s*일?/g;
+      const expKw = /(유효|만료|사용\s*기|교환\s*기|기한|까지|~)/;
+
+      const foundDates = [];
+      lines.forEach(line => {
+        const isPriority = expKw.test(line);
+        const normLine = line.replace(/(\d)[Oo](\d)/g, '$10$2');
+        let m;
+        dateRe4.lastIndex = 0;
+        while ((m = dateRe4.exec(normLine)) !== null) {
+          foundDates.push({ ds: `${m[1]}-${String(m[2]).padStart(2, '0')}-${String(m[3]).padStart(2, '0')}`, p: isPriority ? 2 : 1 });
+        }
+        dateRe2.lastIndex = 0;
+        while ((m = dateRe2.exec(normLine)) !== null) {
+          foundDates.push({ ds: `20${m[1]}-${String(m[2]).padStart(2, '0')}-${String(m[3]).padStart(2, '0')}`, p: isPriority ? 2 : 0 });
+        }
+      });
+      if (foundDates.length > 0) {
+        // Prefer keyword-matched line, then latest date
+        foundDates.sort((a, b) => (b.p - a.p) || b.ds.localeCompare(a.ds));
+        result.expiryDate = foundDates[0].ds;
       }
 
-      // 3. Barcode / Coupon number (12 to 20 digits, allowing spaces or dashes)
-      const barcodeMatches = compact.match(/(?:\d[\s-]?){11,19}\d/g) || [];
-      const bestBarcode = barcodeMatches
-        .map(b => b.replace(/[^\d\s-]/g, '').trim())
-        .filter(b => {
-          const digits = b.replace(/\D/g, '');
-          return digits.length >= 12 && digits.length <= 20;
-        })
-        .sort((a, b) => b.replace(/\D/g, '').length - a.replace(/\D/g, '').length)[0];
-      if (bestBarcode) {
-        const digits = bestBarcode.replace(/\D/g, '');
-        result.barcode = digits.replace(/(.{4})/g, '$1 ').trim();
+      // 3. Barcode / Coupon number (ignore order numbers / phone numbers when possible)
+      const orderKw = /(주문번호|발행번호|승인번호|전화|문의|고객센터)/;
+      const barcodeCandidates = [];
+      lines.forEach(line => {
+        if (orderKw.test(line)) return;
+        const norm = normalizeOcrDigits(line);
+        const matches = norm.match(/(?:\d[\s-]?){11,19}\d/g) || [];
+        matches.forEach(raw => {
+          const digits = raw.replace(/\D/g, '');
+          if (digits.length >= 12 && digits.length <= 20) {
+            barcodeCandidates.push({
+              digits,
+              score: (/(쿠폰|바코드|교환권|번호)/.test(line) ? 2 : 0) + (digits.length === 12 || digits.length === 16 ? 2 : 1)
+            });
+          }
+        });
+      });
+      if (barcodeCandidates.length > 0) {
+        barcodeCandidates.sort((a, b) => (b.score - a.score) || (b.digits.length - a.digits.length));
+        result.barcode = barcodeCandidates[0].digits.replace(/(.{4})/g, '$1 ').trim();
       }
 
-      // 4. Price (e.g. 5,000원, 10000원)
+      // 4. Price detection (handles "5,000원", "10000원", "5천원", "1만원")
       const priceMatches = compact.match(/([1-9]\d{0,2}(?:,\d{3})+|[1-9]\d{3,5})\s*원/g);
       if (priceMatches && priceMatches.length > 0) {
-        const num = Number(priceMatches[0].replace(/[^\d]/g, ''));
-        if (num >= 500 && num <= 500000) result.price = num;
+        const nums = priceMatches.map(p => Number(p.replace(/[^\d]/g, ''))).filter(n => n >= 500 && n <= 500000);
+        if (nums.length > 0) result.price = Math.max(...nums);
       }
 
-      // 5. Product name candidate (skip boilerplate lines)
-      const skipRe = /(유효기간|교환처|바코드|주문번호|유의사항|이용안내|고객센터|기프티콘|모바일쿠폰|선물하기|저장하기|결제|매장|사용가능|환불|http|www|\d{4}[.\-/년]|^\d[\d\s-]{7,}$)/i;
-      const candidate = lines.find(l => l.length >= 3 && l.length <= 36 && !skipRe.test(l) && /[가-힣a-zA-Z]{2,}/.test(l));
-      if (candidate) {
-        result.name = candidate.replace(/^[^가-힣a-zA-Z0-9]+/, '').trim();
-      }
+      // 5. Product name candidate (skip boilerplate, dates, numbers, and pure brand words)
+      const skipRe = /(유효기간|만료일|교환처|바코드|주문번호|유의사항|이용안내|고객센터|기프티콘|모바일\s*쿠폰|선물하기|저장하기|결제|매장|사용\s*가능|환불|http|www|발행일|승인|\d{4}[.\-/년]|^\d[\d\s-]{6,}$)/i;
+      const scored = lines
+        .filter(l => l.length >= 3 && l.length <= 36 && !skipRe.test(l) && /[가-힣a-zA-Z]{2,}/.test(l))
+        .map(l => {
+          const clean = l.replace(/^[^가-힣a-zA-Z0-9\[]+/, '').trim();
+          let score = 0;
+          if (/(아메리카노|라떼|치킨|피자|버거|세트|케이크|금액권|교환권|상품권|쿠폰|아이스|핫|콜라|빵|커피|스무디|프라푸치노|빙수)/.test(clean)) score += 4;
+          if (/[가-힣]/.test(clean)) score += 2;
+          if (result.brand && clean === result.brand) score -= 5;
+          if (clean.length >= 5 && clean.length <= 22) score += 2;
+          return { clean, score };
+        })
+        .sort((a, b) => b.score - a.score);
+      if (scored.length > 0) result.name = scored[0].clean;
 
       return result;
+    }
+
+    function toggleOcrRawText() {
+      const el = document.getElementById('ocr-raw-preview');
+      if (el) el.classList.toggle('hidden');
     }
 
     async function runOcrOnCurrentImage() {
       const src = pendingOcrImageData || pendingImageData;
       if (!src) return;
+
+      const filled = [];
+      const barEl = document.getElementById('g-barcode');
+
+      // Step A: Try native BarcodeDetector first (nearly 100% accurate on Galaxy Chrome!)
+      if ('BarcodeDetector' in window && pendingRawOcrCanvas) {
+        try {
+          setOcrStatus('바코드를 먼저 스캔하는 중...', '1/2');
+          const detector = new window.BarcodeDetector({
+            formats: ['code_128', 'code_39', 'ean_13', 'ean_8', 'itf', 'qr_code', 'codabar']
+          });
+          const codes = await detector.detect(pendingRawOcrCanvas);
+          if (codes && codes.length > 0) {
+            const rawVal = String(codes[0].rawValue || '').trim();
+            if (rawVal && barEl) {
+              const formatted = /^\d{12,20}$/.test(rawVal)
+                ? rawVal.replace(/(.{4})/g, '$1 ').trim()
+                : rawVal;
+              barEl.value = formatted;
+              filled.push('바코드(정밀스캔)');
+            }
+          }
+        } catch (err) {
+          // BarcodeDetector unsupported format or failed — fall back to OCR silently
+        }
+      }
+
+      // Step B: Run Tesseract OCR on contrast-boosted grayscale image
       if (!window.Tesseract) {
-        setOcrStatus('자동 인식 기능을 불러오지 못했습니다. 인터넷 연결 후 직접 입력해 주세요.', '', true);
+        if (filled.length > 0) {
+          setOcrStatus(`자동 입력됨: ${filled.join(', ')}`, '완료');
+        } else {
+          setOcrStatus('자동 인식 기능을 불러오지 못했습니다. 인터넷 연결 후 직접 입력해 주세요.', '', true);
+        }
         return;
       }
-      setOcrStatus('글자를 읽는 중입니다... (첫 실행은 몇 초 걸립니다)', '준비 중');
+
+      setOcrStatus('글자를 정밀 분석하는 중... (첫 실행은 몇 초 걸립니다)', '2/2');
       try {
         const res = await window.Tesseract.recognize(src, 'kor+eng', {
           logger: (m) => {
@@ -1337,21 +1943,25 @@
             }
           }
         });
-        const parsed = parseGifticonText(res && res.data ? res.data.text : '');
-        const filled = [];
+        const rawText = res && res.data ? res.data.text : '';
+        lastOcrRawText = rawText;
+        const parsed = parseGifticonText(rawText);
+
         const nameEl = document.getElementById('g-name');
         const brandEl = document.getElementById('g-brand');
         const catEl = document.getElementById('g-cat');
         const expEl = document.getElementById('g-exp');
         const priceEl = document.getElementById('g-price');
-        const barEl = document.getElementById('g-barcode');
 
         if (parsed.name && nameEl && !nameEl.value.trim()) { nameEl.value = parsed.name; filled.push('상품명'); }
-        if (parsed.brand && brandEl && !brandEl.value.trim()) { brandEl.value = parsed.brand; filled.push('브랜드'); }
+        if (parsed.brand && brandEl && !brandEl.value.trim()) { brandEl.value = parsed.brand; filled.push('브랜드'); } onBrandInputIconSync(brandEl.value);
         if (parsed.category && catEl) { catEl.value = parsed.category; filled.push('카테고리'); }
         if (parsed.expiryDate && expEl) { expEl.value = parsed.expiryDate; filled.push('유효기간'); }
         if (parsed.price && priceEl && !priceEl.value) { priceEl.value = parsed.price; filled.push('금액'); }
         if (parsed.barcode && barEl && !barEl.value.trim()) { barEl.value = parsed.barcode; filled.push('바코드'); }
+
+        const rawBox = document.getElementById('ocr-raw-preview');
+        if (rawBox) rawBox.textContent = rawText.trim() || '(인식된 글자 없음)';
 
         if (filled.length > 0) {
           setOcrStatus(`자동 입력됨: ${filled.join(', ')} (저장 전 확인해 주세요)`, '완료');
@@ -1360,7 +1970,79 @@
           setOcrStatus('글자를 찾지 못했습니다. 아래 칸에 직접 입력해 주세요.', '', true);
         }
       } catch (err) {
-        setOcrStatus('자동 인식 중 오류가 발생했습니다. 직접 입력해 주세요.', '', true);
+        if (filled.length > 0) {
+          setOcrStatus(`일부 입력됨: ${filled.join(', ')}`, '완료');
+        } else {
+          setOcrStatus('자동 인식 중 오류가 발생했습니다. 직접 입력해 주세요.', '', true);
+        }
+      }
+    }
+
+    function handleGalleryIconUpload(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const img = new Image();
+        img.onload = () => {
+          // Center-crop square and resize to tiny 128x128 JPEG so localStorage stays light
+          const size = 128;
+          const minSide = Math.min(img.width, img.height);
+          const sx = (img.width - minSide) / 2;
+          const sy = (img.height - minSide) / 2;
+          const canvas = document.createElement('canvas');
+          canvas.width = size;
+          canvas.height = size;
+          canvas.getContext('2d').drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+          pendingIcon = canvas.toDataURL('image/jpeg', 0.8);
+          iconManuallyPicked = true;
+          refreshIconPickerUI('갤러리 사진 아이콘 (같은 사용처 자동 적용)');
+          showToast('갤러리 사진을 아이콘으로 설정했습니다!');
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function refreshIconPickerUI(hintText = '') {
+      document.querySelectorAll('.icon-choice-btn').forEach(btn => {
+        const val = btn.getAttribute('data-icon') || '';
+        const selected = val === (pendingIcon || '');
+        if (val === '') {
+          btn.className = `icon-choice-btn w-9 h-9 rounded-xl border flex items-center justify-center text-[11px] font-bold flex-shrink-0 transition ${selected ? 'bg-orange-500 text-white border-orange-500' : 'bg-[#F7F8FA] text-[#6B7684] border-[#E5E8EB]'}`;
+        } else {
+          btn.className = `icon-choice-btn w-9 h-9 rounded-xl border flex items-center justify-center text-lg flex-shrink-0 transition ${selected ? 'bg-orange-50 border-orange-500 ring-1 ring-orange-400' : 'bg-white border-[#E5E8EB] hover:bg-gray-50'}`;
+        }
+      });
+      const galLabel = document.getElementById('gallery-icon-label');
+      if (galLabel) {
+        const isImg = isImageIcon(pendingIcon);
+        galLabel.className = `w-9 h-9 rounded-xl border flex items-center justify-center text-[14px] flex-shrink-0 cursor-pointer transition ${isImg ? 'border-orange-500 ring-1 ring-orange-400 bg-orange-50 overflow-hidden' : 'bg-[#F7F8FA] border-[#E5E8EB] hover:bg-gray-100'}`;
+        // Preserve the hidden file input
+        const existingInput = galLabel.querySelector('input[type="file"]');
+        galLabel.innerHTML = isImg ? `<img src="${pendingIcon}" class="w-full h-full object-cover" />` : '📷';
+        if (existingInput) galLabel.appendChild(existingInput);
+      }
+      const hint = document.getElementById('icon-auto-hint');
+      if (hint && hintText !== null) hint.textContent = hintText;
+    }
+
+    function selectGiftIcon(ic) {
+      pendingIcon = ic;
+      iconManuallyPicked = true;
+      refreshIconPickerUI(ic ? `선택됨: ${ic} (저장 시 이 사용처에 기억)` : '카테고리 기본 아이콘');
+    }
+
+    function onBrandInputIconSync(brandVal) {
+      const bKey = normalizeBrandKey(brandVal);
+      if (!bKey || !state.brandIcons) {
+        if (!iconManuallyPicked) refreshIconPickerUI('');
+        return;
+      }
+      const savedIcon = state.brandIcons[bKey];
+      if (savedIcon && !iconManuallyPicked) {
+        pendingIcon = savedIcon;
+        refreshIconPickerUI(isImageIcon(savedIcon) ? '저장된 사진 아이콘 자동 적용' : `기존 아이콘 자동 적용 (${savedIcon})`);
       }
     }
 
@@ -1372,12 +2054,31 @@
       const expiryDate = document.getElementById('g-exp').value;
       const price = Math.max(0, Number(document.getElementById('g-price').value) || 0);
       const barcode = document.getElementById('g-barcode').value.trim();
+      const source = document.getElementById('g-source').value.trim();
       const memo = document.getElementById('g-memo').value.trim();
+
+      // Remember icon for this brand & auto-apply when the same brand is used later
+      const bKey = normalizeBrandKey(brand);
+      if (!state.brandIcons || typeof state.brandIcons !== 'object') state.brandIcons = {};
+      let finalIcon = pendingIcon;
+      if (bKey) {
+        if (pendingIcon && (iconManuallyPicked || !state.brandIcons[bKey])) {
+          state.brandIcons[bKey] = pendingIcon;
+        } else if (!finalIcon && state.brandIcons[bKey]) {
+          finalIcon = state.brandIcons[bKey];
+        }
+      }
 
       if (id) {
         const idx = state.items.findIndex(i => i.id === id);
         if (idx >= 0) {
-          state.items[idx] = { ...state.items[idx], name, brand, category, expiryDate, price, barcode, memo, image: pendingImageData };
+          state.items[idx] = { ...state.items[idx], name, brand, category, expiryDate, price, barcode, source, memo, icon: finalIcon, image: pendingImageData };
+          // Also apply updated brand icon to other gifticons with the same brand
+          if (bKey && pendingIcon && iconManuallyPicked) {
+            state.items.forEach(it => {
+              if (normalizeBrandKey(it.brand) === bKey) it.icon = pendingIcon;
+            });
+          }
           if (saveState()) {
             closeModal();
             render();
@@ -1387,7 +2088,8 @@
       } else {
         state.items.unshift({
           id: uid('g'),
-          name, brand, category, expiryDate, price, barcode, memo,
+          name, brand, category, expiryDate, price, barcode, source, memo,
+          icon: finalIcon,
           image: pendingImageData,
           used: false,
           usedDate: '',
@@ -1401,6 +2103,331 @@
         } else {
           state.items.shift();
         }
+      }
+    }
+
+    async function shareGifticon(id) {
+      const item = state.items.find(i => i.id === id);
+      if (!item) return;
+      const shareText = [
+        `🎁 [기프티콘 선물]`,
+        `상품: ${item.brand ? item.brand + ' ' : ''}${item.name}`,
+        Number(item.price) > 0 ? `금액: ${formatWon(item.price)}` : '',
+        `유효기간: ~${formatDateShort(item.expiryDate)}`,
+        item.barcode ? `쿠폰번호: ${item.barcode}` : '',
+        item.memo ? `메모: ${item.memo}` : ''
+      ].filter(Boolean).join('\n');
+
+      if (navigator.share) {
+        try {
+          const shareData = { title: item.name, text: shareText };
+          // Attach gifticon image if available and supported
+          if (item.image && item.image.startsWith('data:image/') && navigator.canShare) {
+            try {
+              const res = await fetch(item.image);
+              const blob = await res.blob();
+              const file = new File([blob], 'gifticon.jpg', { type: blob.type || 'image/jpeg' });
+              if (navigator.canShare({ files: [file] })) {
+                shareData.files = [file];
+              }
+            } catch (err) {}
+          }
+          await navigator.share(shareData);
+          showToast('선물 공유 창을 열었습니다!');
+          return;
+        } catch (e) {
+          if (e && e.name === 'AbortError') return;
+        }
+      }
+      copyText(shareText, '선물 메시지');
+    }
+
+    function toggleMultiSelectMode() {
+      multiSelectMode = !multiSelectMode;
+      if (!multiSelectMode) selectedGiftIds = [];
+      renderActive();
+    }
+
+    function toggleSelectGift(id) {
+      if (selectedGiftIds.includes(id)) {
+        selectedGiftIds = selectedGiftIds.filter(x => x !== id);
+      } else {
+        selectedGiftIds.push(id);
+      }
+      renderActive();
+    }
+
+    function selectAllVisibleForCheckout() {
+      const visible = getFilteredActiveItems().map(i => i.id);
+      if (visible.every(id => selectedGiftIds.includes(id)) && visible.length > 0) {
+        selectedGiftIds = [];
+      } else {
+        selectedGiftIds = [...new Set([...selectedGiftIds, ...visible])];
+      }
+      renderActive();
+    }
+
+    function startMultiCheckout() {
+      const validIds = selectedGiftIds.filter(id => state.items.some(i => i.id === id && !i.used));
+      if (validIds.length === 0) {
+        showToast('결제할 기프티콘을 1장 이상 선택해 주세요.');
+        return;
+      }
+      checkoutQueue = validIds;
+      checkoutIndex = 0;
+      renderCheckoutSlide();
+      const overlay = document.getElementById('checkout-overlay');
+      overlay.classList.remove('hidden');
+      overlay.classList.add('flex');
+    }
+
+    function openCheckoutMode(id) {
+      checkoutQueue = [id];
+      checkoutIndex = 0;
+      renderCheckoutSlide();
+      const overlay = document.getElementById('checkout-overlay');
+      overlay.classList.remove('hidden');
+      overlay.classList.add('flex');
+    }
+
+    function renderCheckoutSlide() {
+      if (checkoutQueue.length === 0) {
+        closeCheckoutMode();
+        return;
+      }
+      if (checkoutIndex < 0) checkoutIndex = checkoutQueue.length - 1;
+      if (checkoutIndex >= checkoutQueue.length) checkoutIndex = 0;
+      const item = state.items.find(i => i.id === checkoutQueue[checkoutIndex]);
+      if (!item) {
+        checkoutQueue.splice(checkoutIndex, 1);
+        renderCheckoutSlide();
+        return;
+      }
+
+      document.getElementById('co-counter').textContent = `${checkoutIndex + 1} / ${checkoutQueue.length}장`;
+      document.getElementById('co-brand').textContent = item.brand || '';
+      document.getElementById('co-name').textContent = item.name;
+      document.getElementById('co-exp').textContent = `유효기간 ~${formatDateShort(item.expiryDate)}${Number(item.price) > 0 ? ' · 잔액 ' + formatWon(item.price) : ''}`;
+      document.getElementById('co-code').textContent = item.barcode || '';
+
+      const navRow = document.getElementById('co-nav-row');
+      const hint = document.getElementById('co-swipe-hint');
+      const autoBtn = document.getElementById('co-auto-btn');
+      if (checkoutQueue.length > 1) {
+        navRow.classList.remove('hidden');
+        autoBtn.classList.remove('hidden');
+        hint.textContent = '좌우로 밀거나 [다음 쿠폰]을 눌러 연속 결제하세요';
+      } else {
+        navRow.classList.add('hidden');
+        autoBtn.classList.add('hidden');
+        hint.textContent = '계산대 스캐너가 잘 인식하도록 화면 밝기를 높여 주세요';
+      }
+
+      const vis = document.getElementById('co-visual');
+      if (item.barcode) {
+        vis.innerHTML = `<svg id="co-barcode" class="w-full max-w-[360px] h-auto"></svg>`;
+        setTimeout(() => {
+          try {
+            window.JsBarcode('#co-barcode', String(item.barcode).replace(/[\s-]+/g, '').trim(), {
+              format: 'CODE128',
+              lineColor: '#000000',
+              background: '#FFFFFF',
+              width: 2.6,
+              height: 112,
+              displayValue: false,
+              margin: 12
+            });
+          } catch (e) {}
+        }, 20);
+      } else if (item.image) {
+        vis.innerHTML = `<img src="${item.image}" alt="${escapeAttr(item.name)}" class="max-h-[50vh] w-auto rounded-2xl object-contain" />`;
+      } else {
+        vis.innerHTML = `<div class="py-10 text-6xl">${renderIconHtml(getGifticonIconValue(item), 'text-6xl', 'w-24 h-24 rounded-2xl object-cover')}</div>`;
+      }
+    }
+
+    function moveCheckoutIndex(delta) {
+      if (checkoutQueue.length <= 1) return;
+      checkoutIndex = (checkoutIndex + delta + checkoutQueue.length) % checkoutQueue.length;
+      renderCheckoutSlide();
+    }
+
+    function toggleCheckoutAutoFlip() {
+      const btn = document.getElementById('co-auto-btn');
+      if (checkoutAutoTimer) {
+        clearInterval(checkoutAutoTimer);
+        checkoutAutoTimer = null;
+        if (btn) {
+          btn.textContent = '▶ 자동 넘김 꺼짐';
+          btn.className = 'text-[12px] font-semibold px-3 py-1 rounded-full bg-[#F2F4F6] text-[#4E5968] border border-[#E5E8EB]';
+        }
+      } else {
+        if (checkoutQueue.length <= 1) {
+          showToast('2장 이상 선택해야 자동 넘김이 작동합니다.');
+          return;
+        }
+        checkoutAutoTimer = setInterval(() => {
+          moveCheckoutIndex(1);
+        }, 3500);
+        if (btn) {
+          btn.textContent = '⏸ 자동 넘김 (3.5초)';
+          btn.className = 'text-[12px] font-bold px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-300';
+        }
+      }
+    }
+
+    function markCurrentCheckoutUsed() {
+      const curId = checkoutQueue[checkoutIndex];
+      const item = state.items.find(i => i.id === curId);
+      if (!item) return;
+      item.used = true;
+      item.usedDate = getTodayStr();
+      saveState();
+      selectedGiftIds = selectedGiftIds.filter(x => x !== curId);
+      checkoutQueue.splice(checkoutIndex, 1);
+      showToast(`${item.name} 사용 완료!`);
+      if (checkoutQueue.length === 0) {
+        closeCheckoutMode();
+        multiSelectMode = false;
+        closeModal();
+        render();
+      } else {
+        if (checkoutIndex >= checkoutQueue.length) checkoutIndex = 0;
+        renderCheckoutSlide();
+        render();
+      }
+    }
+
+    function closeCheckoutMode() {
+      if (checkoutAutoTimer) {
+        clearInterval(checkoutAutoTimer);
+        checkoutAutoTimer = null;
+      }
+      const btn = document.getElementById('co-auto-btn');
+      if (btn) {
+        btn.textContent = '▶ 자동 넘김 꺼짐';
+        btn.className = 'text-[12px] font-semibold px-3 py-1 rounded-full bg-[#F2F4F6] text-[#4E5968] border border-[#E5E8EB]';
+      }
+      const overlay = document.getElementById('checkout-overlay');
+      overlay.classList.add('hidden');
+      overlay.classList.remove('flex');
+    }
+
+    // Bind swipe gestures on checkout overlay
+    (function bindCheckoutSwipe() {
+      const area = document.getElementById('co-swipe-area');
+      if (!area) return;
+      area.addEventListener('touchstart', (e) => {
+        if (e.touches && e.touches[0]) checkoutTouchStartX = e.touches[0].clientX;
+      }, { passive: true });
+      area.addEventListener('touchend', (e) => {
+        if (checkoutQueue.length <= 1 || !e.changedTouches || !e.changedTouches[0]) return;
+        const dx = e.changedTouches[0].clientX - checkoutTouchStartX;
+        if (Math.abs(dx) > 45) {
+          moveCheckoutIndex(dx < 0 ? 1 : -1);
+        }
+      }, { passive: true });
+    })();
+
+    function openDeductModal(id) {
+      const item = state.items.find(i => i.id === id);
+      if (!item) return;
+      openModal(`
+        <div>
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="text-[17px] font-bold">💸 금액권 잔액 차감</h3>
+            <button onclick="openViewerModal('${item.id}')" class="text-[#8B95A1] hover:text-[#191F28] text-xl leading-none">&times;</button>
+          </div>
+          <p class="text-[13px] text-[#6B7684] mb-3">${escapeHtml(item.name)} · 현재 잔액 <strong class="text-orange-600">${formatWon(item.price)}</strong></p>
+          <form onsubmit="submitDeduct(event, '${item.id}')" class="space-y-3">
+            <div>
+              <label class="block text-[12px] font-semibold text-[#4E5968] mb-1">오늘 사용한 금액 (원)</label>
+              <input id="deduct-amount" type="number" min="1" max="${item.price}" required placeholder="예: 1800" class="w-full px-4 py-3 rounded-xl border border-[#D1D6DB] text-[16px] font-bold focus:outline-none focus:ring-2 focus:ring-emerald-400" />
+            </div>
+            <div class="grid grid-cols-2 gap-2.5">
+              <button type="button" onclick="openViewerModal('${item.id}')" class="py-3 rounded-xl bg-[#F2F4F6] text-[#4E5968] font-semibold text-[14px]">뒤로</button>
+              <button type="submit" class="py-3 rounded-xl bg-emerald-500 text-white font-bold text-[14px]">차감 적용</button>
+            </div>
+          </form>
+        </div>
+      `);
+      setTimeout(() => document.getElementById('deduct-amount')?.focus(), 60);
+    }
+
+    function submitDeduct(e, id) {
+      e.preventDefault();
+      const item = state.items.find(i => i.id === id);
+      if (!item) return;
+      const amt = Math.max(1, Number(document.getElementById('deduct-amount').value) || 0);
+      if (!item.originalPrice) item.originalPrice = Number(item.price) || 0;
+      if (!Array.isArray(item.usageLogs)) item.usageLogs = [];
+      const usedNow = Math.min(amt, Number(item.price) || 0);
+      item.price = Math.max(0, (Number(item.price) || 0) - usedNow);
+      item.usageLogs.unshift({ date: getTodayStr(), amount: usedNow });
+      if (item.price === 0) {
+        item.used = true;
+        item.usedDate = getTodayStr();
+        saveState();
+        closeModal();
+        render();
+        showToast('잔액이 0원이 되어 사용 완료 처리했습니다!');
+      } else {
+        saveState();
+        openViewerModal(id);
+        showToast(`${formatWon(usedNow)} 차감 · 남은 잔액 ${formatWon(item.price)}`);
+      }
+    }
+
+    function downloadCalendarAlert(id) {
+      const item = state.items.find(i => i.id === id);
+      if (!item || !item.expiryDate) {
+        showToast('유효기간 정보가 없습니다.');
+        return;
+      }
+      // Schedule reminder 3 days before expiry (or today/expiry date if <= 3 days left)
+      const [y, m, d] = item.expiryDate.split('-').map(Number);
+      const expDt = new Date(y, m - 1, d);
+      const daysLeft = getDday(item.expiryDate);
+      const alertDt = new Date(expDt);
+      if (daysLeft > 3) alertDt.setDate(alertDt.getDate() - 3);
+      const pad = n => String(n).padStart(2, '0');
+      const dtStr = `${alertDt.getFullYear()}${pad(alertDt.getMonth() + 1)}${pad(alertDt.getDate())}T090000`;
+      const endStr = `${alertDt.getFullYear()}${pad(alertDt.getMonth() + 1)}${pad(alertDt.getDate())}T093000`;
+      const stamp = `${new Date().toISOString().replace(/[-:]/g, '').split('.')[0]}Z`;
+      const summary = `[기프티콘 만료 알림] ${item.brand ? item.brand + ' ' : ''}${item.name}`;
+      const desc = `유효기간: ${item.expiryDate}${item.barcode ? ' / 쿠폰번호: ' + item.barcode : ''}${Number(item.price) > 0 ? ' / 잔액: ' + formatWon(item.price) : ''}`;
+      const ics = [
+        'BEGIN:VCALENDAR',
+        'VERSION:2.0',
+        'PRODID:-//MyGifticon//KR',
+        'BEGIN:VEVENT',
+        `UID:${item.id}@mygifticon`,
+        `DTSTAMP:${stamp}`,
+        `DTSTART:${dtStr}`,
+        `DTEND:${endStr}`,
+        `SUMMARY:${summary}`,
+        `DESCRIPTION:${desc}`,
+        'BEGIN:VALARM',
+        'TRIGGER:PT0M',
+        'ACTION:DISPLAY',
+        `DESCRIPTION:${summary}`,
+        'END:VALARM',
+        'END:VEVENT',
+        'END:VCALENDAR'
+      ].join('\r\n');
+      try {
+        const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `gifticon_${item.expiryDate}.ics`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        showToast('캘린더 알림 파일(.ics)을 저장했습니다! 파일을 열어 등록하세요.');
+      } catch (e) {
+        showToast('캘린더 파일 생성에 실패했습니다.');
       }
     }
 
@@ -1547,6 +2574,7 @@
             showToast('올바른 백업 파일이 아닙니다.');
             return;
           }
+          if (!parsed.brandIcons || typeof parsed.brandIcons !== 'object') parsed.brandIcons = {};
           if (!Array.isArray(parsed.categories) || parsed.categories.length === 0) {
             parsed.categories = [...DEFAULT_CATEGORIES];
           }
