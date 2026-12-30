@@ -525,6 +525,25 @@
         list.sort((a, b) => getDday(a.expiryDate) - getDday(b.expiryDate));
       } else if (sortBy === 'price') {
         list.sort((a, b) => (Number(b.price) || 0) - (Number(a.price) || 0));
+      } else if (sortBy === 'icon') {
+        list.sort((a, b) => {
+          const ia = getGifticonIconValue(a);
+          const ib = getGifticonIconValue(b);
+          const aIsImg = isImageIcon(ia);
+          const bIsImg = isImageIcon(ib);
+          // Group image icons together cleanly; same image icons stay grouped by brand
+          if (aIsImg && bIsImg) {
+            const cmp = ia.localeCompare(ib);
+            if (cmp !== 0) return cmp;
+          } else if (aIsImg !== bIsImg) {
+            return aIsImg ? -1 : 1;
+          } else {
+            const cmp = String(ia).localeCompare(String(ib));
+            if (cmp !== 0) return cmp;
+          }
+          // Within the same icon, sort by soonest expiry date
+          return getDday(a.expiryDate) - getDday(b.expiryDate);
+        });
       } else {
         list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
       }
@@ -564,21 +583,19 @@
             </div>
           </section>
 
-          <!-- Quick Add Shortcuts (SMS / Gallery) -->
-          <section class="grid grid-cols-2 gap-2.5">
-            <button onclick="quickGalleryRegister()" class="card p-3.5 flex items-center gap-2.5 hover:border-orange-300 active:scale-[0.98] transition text-left">
-              <div class="w-9 h-9 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center text-lg flex-shrink-0">🖼️</div>
-              <div class="min-w-0">
-                <p class="text-[13px] font-bold text-[#191F28] truncate">갤러리 바로 등록</p>
-                <p class="text-[10.5px] text-[#6B7684] truncate">사진 자동 인식</p>
-              </div>
+          <!-- Quick Add Shortcuts (Camera / Gallery / SMS) -->
+          <section class="grid grid-cols-3 gap-2">
+            <button onclick="quickCameraRegister()" class="card p-3 flex flex-col items-center justify-center gap-1 hover:border-orange-300 active:scale-[0.98] transition">
+              <div class="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-lg">📷</div>
+              <p class="text-[12px] font-bold text-[#191F28]">카메라 촬영</p>
             </button>
-            <button onclick="openSmsPasteModal()" class="card p-3.5 flex items-center gap-2.5 hover:border-orange-300 active:scale-[0.98] transition text-left">
-              <div class="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center text-lg flex-shrink-0">💬</div>
-              <div class="min-w-0">
-                <p class="text-[13px] font-bold text-[#191F28] truncate">문자로 바로 등록</p>
-                <p class="text-[10.5px] text-[#6B7684] truncate">내용 붙여넣기</p>
-              </div>
+            <button onclick="quickGalleryRegister()" class="card p-3 flex flex-col items-center justify-center gap-1 hover:border-orange-300 active:scale-[0.98] transition">
+              <div class="w-9 h-9 rounded-xl bg-orange-50 text-orange-600 flex items-center justify-center text-lg">🖼️</div>
+              <p class="text-[12px] font-bold text-[#191F28]">갤러리 등록</p>
+            </button>
+            <button onclick="openSmsPasteModal()" class="card p-3 flex flex-col items-center justify-center gap-1 hover:border-orange-300 active:scale-[0.98] transition">
+              <div class="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center text-lg">💬</div>
+              <p class="text-[12px] font-bold text-[#191F28]">문자 등록</p>
             </button>
           </section>
 
@@ -610,10 +627,18 @@
       switchTab('active');
     }
 
+    function quickCameraRegister() {
+      openGiftModal();
+      setTimeout(() => {
+        const input = document.getElementById('camera-capture-input');
+        if (input) input.click();
+      }, 120);
+    }
+
     function quickGalleryRegister() {
       openGiftModal();
       setTimeout(() => {
-        const input = document.querySelector('#modal-panel input[type="file"][accept="image/*"]');
+        const input = document.getElementById('gallery-upload-input');
         if (input) input.click();
       }, 120);
     }
@@ -708,6 +733,7 @@
             <select onchange="changeSort(this.value)" class="px-3 py-2 rounded-2xl bg-white border border-[#E5E8EB] text-[12px] font-semibold text-[#4E5968]">
               <option value="expiry" ${sortBy === 'expiry' ? 'selected' : ''}>임박순</option>
               <option value="price" ${sortBy === 'price' ? 'selected' : ''}>금액순</option>
+              <option value="icon" ${sortBy === 'icon' ? 'selected' : ''}>아이콘별</option>
               <option value="recent" ${sortBy === 'recent' ? 'selected' : ''}>최신순</option>
             </select>
           </div>
@@ -1315,12 +1341,16 @@
                 <div id="img-preview-box" class="w-16 h-16 rounded-2xl bg-[#F7F8FA] border border-[#E5E8EB] flex items-center justify-center overflow-hidden flex-shrink-0">
                   ${pendingImageData ? `<img src="${pendingImageData}" class="w-full h-full object-cover" />` : `<span class="text-xl text-[#8B95A1]">🖼️</span>`}
                 </div>
-                <div class="flex-1 flex gap-2">
-                  <label class="flex-1 py-2.5 px-3 rounded-xl bg-orange-50 text-orange-700 font-semibold text-[12.5px] text-center cursor-pointer border border-orange-200 hover:bg-orange-100">
-                    갤러리에서 선택
-                    <input type="file" accept="image/*" onchange="handleImageUpload(event)" class="hidden" />
+                <div class="flex-1 flex gap-1.5">
+                  <label class="flex-1 py-2.5 px-2 rounded-xl bg-emerald-50 text-emerald-700 font-semibold text-[12px] text-center cursor-pointer border border-emerald-200 hover:bg-emerald-100">
+                    📷 카메라
+                    <input id="camera-capture-input" type="file" accept="image/*" capture="environment" onchange="handleImageUpload(event)" class="hidden" />
                   </label>
-                  <button type="button" onclick="clearPendingImage()" class="px-3 py-2.5 rounded-xl bg-[#F2F4F6] text-[#6B7684] text-[12px] font-semibold">제거</button>
+                  <label class="flex-1 py-2.5 px-2 rounded-xl bg-orange-50 text-orange-700 font-semibold text-[12px] text-center cursor-pointer border border-orange-200 hover:bg-orange-100">
+                    🖼️ 갤러리
+                    <input id="gallery-upload-input" type="file" accept="image/*" onchange="handleImageUpload(event)" class="hidden" />
+                  </label>
+                  <button type="button" onclick="clearPendingImage()" class="px-2.5 py-2.5 rounded-xl bg-[#F2F4F6] text-[#6B7684] text-[11.5px] font-semibold">제거</button>
                 </div>
               </div>
               <div id="ocr-status" class="hidden mt-2 rounded-xl bg-orange-50 border border-orange-200 px-3 py-2 text-[11.5px] font-medium text-orange-800 flex items-center justify-between gap-2">
