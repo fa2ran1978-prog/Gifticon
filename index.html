@@ -276,6 +276,7 @@
       return {
         categories: [...DEFAULT_CATEGORIES],
         brandIcons: { '스타벅스': '☕', 'cu편의점': '🏪', 'bbq': '🍗', '네이버페이': '💳', '메가mgc커피': '🧋' },
+        anniversaries: [],
         items: [
           {
             id: 'g1',
@@ -386,6 +387,7 @@
         }
         if (!parsed.categories.includes('기타')) parsed.categories.push('기타');
         if (!parsed.brandIcons || typeof parsed.brandIcons !== 'object') parsed.brandIcons = {};
+        if (!Array.isArray(parsed.anniversaries)) parsed.anniversaries = [];
         return parsed;
       } catch (e) {
         return createDefaultData();
@@ -849,12 +851,106 @@
       renderCalendar();
     }
 
+    function getAnniversariesOnDate(dateStr) {
+      const mmdd = String(dateStr || '').slice(5);
+      return (state.anniversaries || []).filter(a => {
+        if (!a.date) return false;
+        if (a.repeatYearly) return a.date.slice(5) === mmdd;
+        return a.date === dateStr;
+      });
+    }
+
+    function getNextOccurrenceDday(ann) {
+      if (!ann || !ann.date) return 9999;
+      const today = new Date(getTodayStr() + 'T00:00:00');
+      const [y, m, d] = ann.date.split('-').map(Number);
+      if (!ann.repeatYearly) {
+        return Math.round((new Date(y, m - 1, d) - today) / (1000 * 60 * 60 * 24));
+      }
+      let next = new Date(today.getFullYear(), m - 1, d);
+      if (next < today) next = new Date(today.getFullYear() + 1, m - 1, d);
+      return Math.round((next - today) / (1000 * 60 * 60 * 24));
+    }
+
+    function openAnniversaryModal(id = null, presetDate = '') {
+      const existing = id ? (state.anniversaries || []).find(a => a.id === id) : null;
+      const dateVal = existing ? existing.date : (presetDate || selectedCalDate || getTodayStr());
+      const repeatVal = existing ? !!existing.repeatYearly : true;
+
+      openModal(`
+        <div>
+          <div class="flex items-center justify-between mb-4">
+            <h3 class="text-[17px] font-bold">${existing ? '기념일 수정' : '🎉 기념일 추가'}</h3>
+            <button onclick="closeModal()" class="text-[#8B95A1] hover:text-[#191F28] text-xl leading-none">&times;</button>
+          </div>
+          <form onsubmit="submitAnniversary(event, '${existing ? existing.id : ''}')" class="space-y-3">
+            <div>
+              <label class="block text-[12px] font-semibold text-[#4E5968] mb-1">기념일 이름</label>
+              <input id="ann-title" required value="${existing ? escapeAttr(existing.title) : ''}" placeholder="예: 엄마 생신, 결혼기념일, 친구 생일" class="w-full px-3.5 py-2.5 rounded-xl border border-[#D1D6DB] text-[14px]" />
+            </div>
+            <div>
+              <label class="block text-[12px] font-semibold text-[#4E5968] mb-1">날짜</label>
+              <input id="ann-date" type="date" required value="${dateVal}" class="w-full px-3.5 py-2.5 rounded-xl border border-[#D1D6DB] text-[14px]" />
+            </div>
+            <label class="flex items-center gap-2 bg-pink-50/70 border border-pink-100 rounded-xl px-3.5 py-2.5 cursor-pointer">
+              <input id="ann-repeat" type="checkbox" ${repeatVal ? 'checked' : ''} class="w-4 h-4 accent-pink-500" />
+              <span class="text-[13px] font-semibold text-pink-800">매년 반복 (생일·기념일)</span>
+            </label>
+            <div>
+              <label class="block text-[12px] font-semibold text-[#4E5968] mb-1">메모 (선택)</label>
+              <input id="ann-memo" value="${existing ? escapeAttr(existing.memo || '') : ''}" placeholder="예: 스타벅스 케이크 기프티콘 선물하기" class="w-full px-3.5 py-2.5 rounded-xl border border-[#D1D6DB] text-[14px]" />
+            </div>
+            <div class="grid grid-cols-2 gap-2.5 pt-2">
+              <button type="button" onclick="closeModal()" class="py-3 rounded-xl bg-[#F2F4F6] text-[#4E5968] font-semibold text-[14px]">취소</button>
+              <button type="submit" class="py-3 rounded-xl bg-pink-500 text-white font-bold text-[14px] hover:bg-pink-600">${existing ? '수정 저장' : '추가하기'}</button>
+            </div>
+          </form>
+        </div>
+      `);
+      setTimeout(() => document.getElementById('ann-title')?.focus(), 60);
+    }
+
+    function submitAnniversary(e, id) {
+      e.preventDefault();
+      const title = document.getElementById('ann-title').value.trim();
+      const date = document.getElementById('ann-date').value;
+      const repeatYearly = document.getElementById('ann-repeat').checked;
+      const memo = document.getElementById('ann-memo').value.trim();
+      if (!Array.isArray(state.anniversaries)) state.anniversaries = [];
+
+      if (id) {
+        const idx = state.anniversaries.findIndex(a => a.id === id);
+        if (idx >= 0) {
+          state.anniversaries[idx] = { ...state.anniversaries[idx], title, date, repeatYearly, memo };
+          showToast('기념일을 수정했습니다.');
+        }
+      } else {
+        state.anniversaries.push({ id: uid('ann'), title, date, repeatYearly, memo });
+        showToast(`'${title}' 기념일을 추가했습니다!`);
+      }
+      saveState();
+      selectedCalDate = date;
+      const [y, m] = date.split('-').map(Number);
+      calYear = y;
+      calMonth = m - 1;
+      closeModal();
+      renderCalendar();
+    }
+
+    function deleteAnniversary(id) {
+      const target = (state.anniversaries || []).find(a => a.id === id);
+      if (!target) return;
+      state.anniversaries = state.anniversaries.filter(a => a.id !== id);
+      saveState();
+      renderCalendar();
+      showToast(`'${target.title}' 기념일을 삭제했습니다.`);
+    }
+
     function renderCalendar() {
       const firstDay = new Date(calYear, calMonth, 1).getDay();
       const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
       const todayStr = getTodayStr();
 
-      // Group items by expiryDate
       const byDate = {};
       state.items.forEach(item => {
         if (!item.expiryDate) return;
@@ -871,46 +967,54 @@
         const ds = `${calYear}-${String(calMonth + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
         const list = byDate[ds] || [];
         const activeList = list.filter(x => !x.used);
+        const annList = getAnniversariesOnDate(ds);
         const isToday = ds === todayStr;
         const isSelected = ds === selectedCalDate;
         const dayIdx = (firstDay + d - 1) % 7;
 
-        let dotHtml = '';
+        let dots = '';
+        if (annList.length > 0) {
+          dots += `<span class="w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-pink-200' : 'bg-pink-500'}"></span>`;
+        }
         if (activeList.length > 0) {
           const dday = getDday(ds);
-          const dotColor = dday <= 3 ? 'bg-red-500' : dday <= 7 ? 'bg-amber-500' : 'bg-emerald-500';
-          dotHtml = `<div class="flex items-center justify-center gap-0.5 mt-0.5">
-            <span class="w-1.5 h-1.5 rounded-full ${dotColor}"></span>
-            ${activeList.length > 1 ? `<span class="text-[9px] font-bold text-[#4E5968]">${activeList.length}</span>` : ''}
-          </div>`;
-        } else if (list.length > 0) {
-          dotHtml = `<div class="flex justify-center mt-0.5"><span class="w-1.5 h-1.5 rounded-full bg-gray-300"></span></div>`;
+          const dotColor = isSelected ? 'bg-white' : (dday <= 3 ? 'bg-red-500' : dday <= 7 ? 'bg-amber-500' : 'bg-emerald-500');
+          dots += `<span class="w-1.5 h-1.5 rounded-full ${dotColor}"></span>`;
+        } else if (list.length > 0 && annList.length === 0) {
+          dots += `<span class="w-1.5 h-1.5 rounded-full ${isSelected ? 'bg-white/80' : 'bg-gray-300'}"></span>`;
         }
 
         const numColor = dayIdx === 0 ? 'text-red-500' : dayIdx === 6 ? 'text-blue-500' : 'text-[#191F28]';
         cells += `
           <button onclick="selectCalDate('${ds}')" class="h-12 rounded-xl flex flex-col items-center justify-start pt-1.5 transition ${isSelected ? 'bg-orange-500 text-white shadow-sm' : isToday ? 'bg-orange-50 ring-1 ring-orange-300' : 'hover:bg-gray-100'}">
             <span class="text-[12.5px] font-bold leading-none ${isSelected ? 'text-white' : numColor}">${d}</span>
-            ${isSelected && list.length > 0 ? `<span class="w-1.5 h-1.5 rounded-full bg-white mt-1"></span>` : dotHtml}
+            ${dots ? `<div class="flex items-center justify-center gap-0.5 mt-1">${dots}</div>` : ''}
           </button>
         `;
       }
 
       const selectedList = byDate[selectedCalDate] || [];
+      const selectedAnns = getAnniversariesOnDate(selectedCalDate);
       const monthPrefix = `${calYear}-${String(calMonth + 1).padStart(2, '0')}`;
       const monthActiveCount = state.items.filter(i => !i.used && (i.expiryDate || '').startsWith(monthPrefix)).length;
+
+      const upcomingAnns = (state.anniversaries || [])
+        .map(a => ({ ...a, dday: getNextOccurrenceDday(a) }))
+        .filter(a => a.dday >= 0)
+        .sort((a, b) => a.dday - b.dday)
+        .slice(0, 5);
 
       document.getElementById('main-content').innerHTML = `
         <div class="space-y-4 fade-in">
           <section class="card p-4">
-            <div class="flex items-center justify-between mb-3">
-              <div class="flex items-center gap-2">
+            <div class="flex items-center justify-between mb-3 gap-1">
+              <div class="flex items-center gap-1.5">
                 <button onclick="changeCalMonth(-1)" class="w-8 h-8 rounded-full bg-[#F2F4F6] text-[#191F28] font-bold hover:bg-gray-200">&lsaquo;</button>
-                <h2 class="text-[16px] font-bold text-[#191F28]">${calYear}년 ${calMonth + 1}월</h2>
+                <h2 class="text-[15.5px] font-bold text-[#191F28]">${calYear}년 ${calMonth + 1}월</h2>
                 <button onclick="changeCalMonth(1)" class="w-8 h-8 rounded-full bg-[#F2F4F6] text-[#191F28] font-bold hover:bg-gray-200">&rsaquo;</button>
               </div>
               <div class="flex items-center gap-1.5">
-                <span class="text-[11px] font-semibold text-orange-700 bg-orange-50 px-2 py-1 rounded-full">만료 ${monthActiveCount}장</span>
+                <button onclick="openAnniversaryModal(null, '${selectedCalDate}')" class="text-[11px] font-bold text-pink-700 bg-pink-50 border border-pink-200 px-2.5 py-1 rounded-full hover:bg-pink-100">+ 기념일</button>
                 <button onclick="goCalToday()" class="text-[11px] font-semibold text-[#4E5968] bg-[#F2F4F6] px-2.5 py-1 rounded-full">오늘</button>
               </div>
             </div>
@@ -922,21 +1026,45 @@
               ${cells}
             </div>
 
-            <div class="flex items-center justify-center gap-3 mt-3 pt-2.5 border-t border-[#F2F4F6] text-[10.5px] text-[#6B7684]">
-              <span class="flex items-center gap-1"><i class="w-2 h-2 rounded-full bg-red-500 inline-block"></i>D-3 이내</span>
-              <span class="flex items-center gap-1"><i class="w-2 h-2 rounded-full bg-amber-500 inline-block"></i>D-7 이내</span>
+            <div class="flex items-center justify-center flex-wrap gap-3 mt-3 pt-2.5 border-t border-[#F2F4F6] text-[10.5px] text-[#6B7684]">
+              <span class="flex items-center gap-1"><i class="w-2 h-2 rounded-full bg-pink-500 inline-block"></i>기념일</span>
+              <span class="flex items-center gap-1"><i class="w-2 h-2 rounded-full bg-red-500 inline-block"></i>D-3</span>
+              <span class="flex items-center gap-1"><i class="w-2 h-2 rounded-full bg-amber-500 inline-block"></i>D-7</span>
               <span class="flex items-center gap-1"><i class="w-2 h-2 rounded-full bg-emerald-500 inline-block"></i>여유</span>
-              <span class="flex items-center gap-1"><i class="w-2 h-2 rounded-full bg-gray-300 inline-block"></i>사용 완료</span>
+              <span class="text-[#8B95A1]">이달 만료 ${monthActiveCount}장</span>
             </div>
           </section>
 
+          <!-- Selected Date Anniversaries -->
+          ${selectedAnns.length > 0 ? `
+            <section class="space-y-2">
+              <h3 class="text-[14px] font-bold text-pink-700 px-1">🎉 ${formatDateShort(selectedCalDate)} 기념일</h3>
+              ${selectedAnns.map(a => `
+                <div class="card p-3.5 bg-pink-50/70 border-pink-200 flex items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5">
+                      <span class="text-[14px] font-bold text-[#191F28] truncate">${escapeHtml(a.title)}</span>
+                      ${a.repeatYearly ? `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-pink-200/70 text-pink-800">매년</span>` : ''}
+                    </div>
+                    ${a.memo ? `<p class="text-[11.5px] text-[#6B7684] mt-0.5 truncate">${escapeHtml(a.memo)}</p>` : ''}
+                  </div>
+                  <div class="flex items-center gap-1 flex-shrink-0">
+                    <button onclick="openAnniversaryModal('${a.id}')" class="text-[11px] font-semibold text-[#4E5968] bg-white border border-[#E5E8EB] px-2 py-1 rounded-lg">수정</button>
+                    <button onclick="deleteAnniversary('${a.id}')" class="text-[11px] font-semibold text-red-500 bg-white border border-[#E5E8EB] px-2 py-1 rounded-lg">삭제</button>
+                  </div>
+                </div>
+              `).join('')}
+            </section>
+          ` : ''}
+
+          <!-- Selected Date Expiring Gifticons -->
           <section>
             <div class="flex items-center justify-between px-1 mb-2">
               <h3 class="text-[14px] font-bold text-[#191F28]">${formatDateShort(selectedCalDate)} 만료 기프티콘</h3>
               <span class="text-[12px] text-[#6B7684]">${selectedList.length}장</span>
             </div>
             ${selectedList.length === 0 ? `
-              <div class="card p-6 text-center text-[12.5px] text-[#8B95A1]">이 날짜에 만료되는 기프티콘이 없습니다.</div>
+              <div class="card p-5 text-center text-[12.5px] text-[#8B95A1]">이 날짜에 만료되는 기프티콘이 없습니다.</div>
             ` : `
               <div class="space-y-2">
                 ${selectedList.map(item => item.used ? `
@@ -945,12 +1073,30 @@
                       <p class="text-[13.5px] font-semibold text-[#6B7684] line-through truncate">${escapeHtml(item.name)}</p>
                       <p class="text-[11px] text-[#8B95A1]">${escapeHtml(item.brand || '')} · 사용 완료</p>
                     </div>
-                    <span class="text-[12px] font-bold text-[#6B7684]">${formatWon(item.price)}</span>
+                    <span class="text-[12px] font-bold text-[#6B7684]">${Number(item.price) > 0 ? formatWon(item.price) : '교환권'}</span>
                   </div>
                 ` : renderGifticonCard(item)).join('')}
               </div>
             `}
           </section>
+
+          <!-- Upcoming Anniversaries -->
+          ${upcomingAnns.length > 0 ? `
+            <section class="card p-4">
+              <h3 class="text-[14px] font-bold text-[#191F28] mb-2.5">다가오는 기념일</h3>
+              <div class="space-y-2">
+                ${upcomingAnns.map(a => `
+                  <div class="flex items-center justify-between bg-[#F7F8FA] rounded-xl px-3.5 py-2.5 cursor-pointer hover:bg-pink-50" onclick="openAnniversaryModal('${a.id}')">
+                    <div class="min-w-0">
+                      <p class="text-[13px] font-bold text-[#191F28] truncate">🎉 ${escapeHtml(a.title)}</p>
+                      <p class="text-[11px] text-[#6B7684]">${escapeHtml(a.date.slice(5).replace('-', '월 ') + '일')}${a.repeatYearly ? ' · 매년 반복' : ''}</p>
+                    </div>
+                    <span class="text-[11.5px] font-bold px-2.5 py-0.5 rounded-full flex-shrink-0 ${a.dday === 0 ? 'bg-pink-500 text-white' : 'bg-pink-100 text-pink-700'}">${a.dday === 0 ? '오늘!' : `D-${a.dday}`}</span>
+                  </div>
+                `).join('')}
+              </div>
+            </section>
+          ` : ''}
         </div>
       `;
     }
@@ -1278,6 +1424,9 @@
             </button>
             <button onclick="downloadCalendarAlert('${item.id}')" class="py-2.5 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 font-bold text-[12.5px] hover:bg-blue-100">
               🔔 캘린더 알림
+            </button>
+            <button onclick="openNearbyMapModal('${item.id}')" class="col-span-2 py-2.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[13px] hover:bg-emerald-100 active:scale-[0.99] transition">
+              📍 주변 매장 찾기 (네이버·카카오·구글 지도)
             </button>
             <button onclick="openGiftModal('${item.id}')" class="py-2.5 rounded-xl bg-[#F2F4F6] text-[#4E5968] font-semibold text-[13.5px]">수정</button>
             <button onclick="deleteGifticon('${item.id}')" class="py-2.5 rounded-xl bg-red-50 text-red-600 font-semibold text-[13.5px]">삭제</button>
@@ -2358,6 +2507,49 @@
       }, { passive: true });
     })();
 
+    function openNearbyMapModal(id) {
+      const item = state.items.find(i => i.id === id);
+      if (!item) return;
+      const defaultQuery = (item.brand || item.name || '').trim();
+      const enc = encodeURIComponent(defaultQuery);
+      openModal(`
+        <div>
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="text-[17px] font-bold">📍 주변 사용처 찾기</h3>
+            <button onclick="openViewerModal('${item.id}')" class="text-[#8B95A1] hover:text-[#191F28] text-xl leading-none">&times;</button>
+          </div>
+          <p class="text-[12.5px] text-[#6B7684] mb-3">검색할 매장 이름을 확인한 뒤 원하시는 지도 앱을 눌러주세요.</p>
+          <input id="map-search-query" value="${escapeAttr(defaultQuery)}" placeholder="예: 스타벅스, CU 편의점" class="w-full px-3.5 py-2.5 rounded-xl border border-[#D1D6DB] text-[14px] font-semibold mb-3 focus:outline-none focus:ring-2 focus:ring-emerald-400" />
+          <div class="space-y-2">
+            <button onclick="launchMapSearch('naver')" class="w-full py-3 rounded-xl bg-[#03C75A] text-white font-bold text-[14px] hover:opacity-95 transition">
+              네이버지도에서 찾기
+            </button>
+            <button onclick="launchMapSearch('kakao')" class="w-full py-3 rounded-xl bg-[#FEE500] text-[#191F28] font-bold text-[14px] hover:opacity-95 transition">
+              카카오맵에서 찾기
+            </button>
+            <button onclick="launchMapSearch('google')" class="w-full py-3 rounded-xl bg-[#191F28] text-white font-bold text-[14px] hover:opacity-95 transition">
+              구글지도에서 찾기
+            </button>
+          </div>
+          <button type="button" onclick="openViewerModal('${item.id}')" class="w-full mt-3 py-2.5 rounded-xl bg-[#F2F4F6] text-[#4E5968] font-semibold text-[13.5px]">뒤로</button>
+        </div>
+      `);
+    }
+
+    function launchMapSearch(provider) {
+      const q = (document.getElementById('map-search-query')?.value || '').trim();
+      if (!q) {
+        showToast('검색할 매장 이름을 입력해 주세요.');
+        return;
+      }
+      const enc = encodeURIComponent(q);
+      let url = '';
+      if (provider === 'naver') url = `https://map.naver.com/p/search/${enc}`;
+      else if (provider === 'kakao') url = `https://map.kakao.com/link/search/${enc}`;
+      else url = `https://www.google.com/maps/search/?api=1&query=${enc}`;
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+
     function openDeductModal(id) {
       const item = state.items.find(i => i.id === id);
       if (!item) return;
@@ -2604,6 +2796,7 @@
             return;
           }
           if (!parsed.brandIcons || typeof parsed.brandIcons !== 'object') parsed.brandIcons = {};
+          if (!Array.isArray(parsed.anniversaries)) parsed.anniversaries = [];
           if (!Array.isArray(parsed.categories) || parsed.categories.length === 0) {
             parsed.categories = [...DEFAULT_CATEGORIES];
           }
@@ -2631,6 +2824,59 @@
     function escapeAttr(str) {
       return escapeHtml(str);
     }
+
+    // Android hardware/gesture Back button guard (behaves like a native app)
+    let lastBackPressTime = 0;
+    let backGuardActive = true;
+
+    function pushAppHistoryState() {
+      try {
+        history.pushState({ appGuard: true }, '');
+      } catch (e) {}
+    }
+
+    (function initBackButtonGuard() {
+      pushAppHistoryState();
+      window.addEventListener('popstate', () => {
+        if (!backGuardActive) return;
+
+        // 1. Close full-screen store checkout mode first
+        const checkout = document.getElementById('checkout-overlay');
+        if (checkout && !checkout.classList.contains('hidden')) {
+          closeCheckoutMode();
+          pushAppHistoryState();
+          return;
+        }
+
+        // 2. Close any open modal
+        const modal = document.getElementById('modal-root');
+        if (modal && !modal.classList.contains('hidden')) {
+          closeModal();
+          pushAppHistoryState();
+          return;
+        }
+
+        // 3. Return to '오늘' tab if currently on another tab
+        if (activeTab !== 'today') {
+          activeTab = 'today';
+          render();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          pushAppHistoryState();
+          return;
+        }
+
+        // 4. Double-back within 2 seconds to exit on the '오늘' tab
+        const now = Date.now();
+        if (now - lastBackPressTime < 2000) {
+          backGuardActive = false;
+          history.back();
+        } else {
+          lastBackPressTime = now;
+          showToast('뒤로 가기를 한 번 더 누르면 종료됩니다.');
+          pushAppHistoryState();
+        }
+      });
+    })();
 
     render();
   </script>
