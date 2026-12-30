@@ -775,9 +775,8 @@
     function renderGifticonCard(item) {
       const days = getDday(item.expiryDate);
       const badge = formatDdayBadge(days);
-      const thumb = item.image
-        ? `<img src="${item.image}" alt="${escapeAttr(item.name)}" class="w-16 h-16 rounded-2xl object-cover border border-[#E5E8EB] flex-shrink-0" />`
-        : `<div class="w-16 h-16 rounded-2xl bg-[#F7F8FA] border border-[#E5E8EB] flex items-center justify-center overflow-hidden flex-shrink-0">${renderIconHtml(getGifticonIconValue(item), 'text-2xl', 'w-full h-full object-cover')}</div>`;
+      // Always keep the selected gifticon/brand icon on list cards; original/barcode image stays in detail/checkout view
+      const thumb = `<div class="w-16 h-16 rounded-2xl bg-[#F7F8FA] border border-[#E5E8EB] flex items-center justify-center overflow-hidden flex-shrink-0">${renderIconHtml(getGifticonIconValue(item), 'text-2xl', 'w-full h-full object-cover')}</div>`;
 
       const isChecked = multiSelectMode && selectedGiftIds.includes(item.id);
       const clickHandler = multiSelectMode ? `toggleSelectGift('${item.id}')` : `openViewerModal('${item.id}')`;
