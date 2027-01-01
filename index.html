@@ -78,8 +78,8 @@
     <!-- Top Header -->
     <header class="sticky top-0 z-20 bg-[#F7F8FA]/95 backdrop-blur-md px-4 pt-4 pb-3 flex items-center justify-between">
       <div class="flex items-center gap-2.5 min-w-0">
-        <div class="w-9 h-9 rounded-xl bg-orange-500 flex items-center justify-center shadow-sm shadow-orange-200 flex-shrink-0">
-          <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2.1" viewBox="0 0 24 24">
+        <div class="w-9 h-9 rounded-xl bg-[#121214] border border-[#D4AF37]/60 flex items-center justify-center shadow-sm flex-shrink-0">
+          <svg class="w-5 h-5 text-[#F0CE6E]" fill="none" stroke="currentColor" stroke-width="2.1" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" d="M20 12v8a2 2 0 01-2 2H6a2 2 0 01-2-2v-8m16 0H4m16 0V8a2 2 0 00-2-2H6a2 2 0 00-2 2v4m8-6v16m0-16c-1.5-3-5-3-5-1s3.5 1 5 1zm0 0c1.5-3 5-3 5-1s-3.5 1-5 1z"/>
           </svg>
         </div>
@@ -1298,6 +1298,7 @@
     }
 
     function switchTab(tab) {
+      if (typeof armBackGuardOnGesture === 'function') pushAppHistoryState();
       activeTab = tab;
       render();
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2825,18 +2826,37 @@
       return escapeHtml(str);
     }
 
-    // Android hardware/gesture Back button guard (behaves like a native app)
+    // Android Chrome Back button guard (respects Chrome history manipulation intervention)
     let lastBackPressTime = 0;
     let backGuardActive = true;
+    let gestureArmed = false;
 
     function pushAppHistoryState() {
       try {
-        history.pushState({ appGuard: true }, '');
+        if (!history.state || history.state.appGuard !== true) {
+          history.pushState({ appGuard: true }, '', location.href);
+        }
       } catch (e) {}
     }
 
-    (function initBackButtonGuard() {
+    function armBackGuardOnGesture() {
+      if (gestureArmed || !backGuardActive) return;
+      gestureArmed = true;
       pushAppHistoryState();
+    }
+
+    (function initBackButtonGuard() {
+      try {
+        history.replaceState({ appGuardBase: true }, '', location.href);
+        history.pushState({ appGuard: true }, '', location.href);
+      } catch (e) {}
+
+      // Chrome on Android skips history entries created without user interaction.
+      // Re-arm on the first tap/click/scroll so Back always hits our handler first.
+      ['pointerdown', 'touchstart', 'click'].forEach(evtName => {
+        window.addEventListener(evtName, armBackGuardOnGesture, { passive: true, capture: true });
+      });
+
       window.addEventListener('popstate', () => {
         if (!backGuardActive) return;
 
@@ -2865,15 +2885,18 @@
           return;
         }
 
-        // 4. Double-back within 2 seconds to exit on the '오늘' tab
+        // 4. Double-back within 2.5 seconds to exit on the '오늘' tab
         const now = Date.now();
-        if (now - lastBackPressTime < 2000) {
+        if (now - lastBackPressTime < 2500) {
           backGuardActive = false;
           history.back();
         } else {
           lastBackPressTime = now;
           showToast('뒤로 가기를 한 번 더 누르면 종료됩니다.');
-          pushAppHistoryState();
+          // Push guard state back for the next press
+          try {
+            history.pushState({ appGuard: true }, '', location.href);
+          } catch (e) {}
         }
       });
     })();
