@@ -1476,12 +1476,20 @@
                 <span>🎤</span>
                 <span id="voice-btn-text">음성 입력</span>
               </button>
-              <button type="button" onclick="openSmsPasteModal()" class="py-2.5 px-2.5 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 font-semibold text-[12px] flex items-center justify-center gap-1.5 hover:bg-blue-100 active:scale-[0.99] transition">
+              <button type="button" onclick="openVoiceBoxForPaste()" class="py-2.5 px-2.5 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 font-semibold text-[12px] flex items-center justify-center gap-1.5 hover:bg-blue-100 active:scale-[0.99] transition">
                 <span>💬</span>
                 <span>문자 붙여넣기</span>
               </button>
             </div>
-            <p id="voice-status" class="hidden text-[11.5px] text-indigo-700 bg-indigo-50/70 rounded-lg px-3 py-1.5 mt-1.5"></p>
+            <div id="voice-box" class="hidden mt-2 p-2.5 rounded-2xl bg-indigo-50/70 border border-indigo-100">
+              <p id="voice-status" class="text-[11.5px] font-medium text-indigo-700 leading-snug"></p>
+              <textarea id="voice-transcript-box" rows="3" placeholder="말씀하신 내용이 여기에 입력됩니다. 오타를 직접 고치거나 문자 내용을 붙여넣은 뒤 아래 [추출해서 채우기]를 눌러 주세요. (삼성 키보드 마이크 사용 가능)" class="w-full mt-1.5 px-3 py-2 rounded-xl border border-indigo-200 bg-white text-[13px] text-[#191F28] leading-relaxed focus:outline-none focus:ring-2 focus:ring-indigo-400"></textarea>
+              <div class="flex items-center gap-1.5 mt-2">
+                <button type="button" id="voice-extract-btn" onclick="extractFromVoiceBox()" class="flex-1 py-2 rounded-xl bg-indigo-600 text-white text-[12px] font-bold hover:bg-indigo-700 active:scale-[0.99] transition">추출해서 채우기</button>
+                <button type="button" onclick="clearVoiceBox()" class="px-3 py-2 rounded-xl bg-white border border-[#D1D6DB] text-[#4E5968] text-[12px] font-semibold hover:bg-gray-50 transition">지우기</button>
+                <button type="button" onclick="closeVoiceBox()" class="px-3 py-2 rounded-xl bg-white border border-[#D1D6DB] text-[#8B95A1] text-[12px] font-semibold hover:bg-gray-50 transition">닫기</button>
+              </div>
+            </div>
           </div>
           <form onsubmit="submitGift(event, '${existing ? existing.id : ''}')" class="space-y-3">
             <!-- Image Upload -->
@@ -1800,13 +1808,55 @@
       return parsed;
     }
 
+    function showVoiceBox() {
+      const box = document.getElementById('voice-box');
+      if (box) box.classList.remove('hidden');
+    }
+
+    function openVoiceBoxForPaste() {
+      if (activeRecognition) stopVoiceInput(false);
+      showVoiceBox();
+      const statusEl = document.getElementById('voice-status');
+      const ta = document.getElementById('voice-transcript-box');
+      if (statusEl) {
+        statusEl.textContent = '문자를 붙여넣거나 삼성 키보드 마이크로 입력한 뒤 [추출해서 채우기]를 눌러 주세요.';
+      }
+      if (ta) ta.focus();
+    }
+
+    function clearVoiceBox() {
+      voiceFinalText = '';
+      const ta = document.getElementById('voice-transcript-box');
+      const statusEl = document.getElementById('voice-status');
+      if (ta) {
+        ta.value = '';
+        ta.focus();
+      }
+      if (statusEl) {
+        statusEl.textContent = '내용을 지웠습니다. 다시 말씀하시거나 붙여넣어 주세요.';
+      }
+    }
+
+    function closeVoiceBox() {
+      if (activeRecognition) stopVoiceInput(false);
+      const box = document.getElementById('voice-box');
+      if (box) box.classList.add('hidden');
+    }
+
+    function extractFromVoiceBox() {
+      if (activeRecognition) stopVoiceInput(false);
+      const ta = document.getElementById('voice-transcript-box');
+      const text = ta ? ta.value.trim() : '';
+      applyVoiceTranscript(text);
+    }
+
     function applyVoiceTranscript(fullText) {
       const transcript = String(fullText || '').trim();
       const statusEl = document.getElementById('voice-status');
+      showVoiceBox();
       if (!transcript) {
         if (statusEl) {
-          statusEl.classList.remove('hidden');
-          statusEl.textContent = '인식된 내용이 없습니다. 다시 말씀해 주세요.';
+          statusEl.textContent = '입력된 내용이 없습니다. 말씀하시거나 문자를 붙여넣어 주세요.';
         }
         return;
       }
@@ -1839,16 +1889,19 @@
       if (p.source && srcEl) { srcEl.value = p.source; filled.push('출처'); }
       if (p.memo && memoEl) { memoEl.value = p.memo; filled.push('메모'); }
       if (statusEl) {
-        statusEl.classList.remove('hidden');
-        statusEl.textContent = `인식 완료: "${transcript}" → ${filled.length ? filled.join(', ') + ' 입력됨' : '내용을 확인해 주세요'}`;
+        statusEl.textContent = filled.length
+          ? `추출 완료! (${filled.join(', ')} 입력됨) — 수정할 부분이 있으면 위 글을 고치고 다시 눌러 주세요.`
+          : '자동 추출된 항목이 없습니다. 항목명(상품명/브랜드/유효기간 등)을 넣어 다시 눌러 주세요.';
       }
-      showToast('음성으로 자동 입력했습니다!');
+      showToast(filled.length ? `${filled.join(', ')} 입력됨!` : '내용을 확인해 주세요.');
     }
 
-    function stopVoiceInput(applyNow = true) {
+    function stopVoiceInput(keepHint = true) {
       voiceUserStopped = true;
       const btnText = document.getElementById('voice-btn-text');
       const btn = document.getElementById('voice-btn');
+      const statusEl = document.getElementById('voice-status');
+      const ta = document.getElementById('voice-transcript-box');
       if (activeRecognition) {
         try { activeRecognition.stop(); } catch (e) {}
         activeRecognition = null;
@@ -1858,14 +1911,18 @@
         btn.classList.remove('bg-red-50', 'text-red-700', 'border-red-300');
         btn.classList.add('bg-indigo-50', 'text-indigo-700', 'border-indigo-200');
       }
-      if (applyNow && voiceFinalText.trim()) {
-        applyVoiceTranscript(voiceFinalText);
+      if (keepHint && statusEl) {
+        const hasText = ta && ta.value.trim();
+        statusEl.textContent = hasText
+          ? '인식 완료! 오타나 숫자를 확인·수정한 뒤 [추출해서 채우기]를 눌러 주세요.'
+          : '인식된 내용이 없습니다. 다시 말씀하시거나 직접 입력해 주세요.';
       }
     }
 
     function createAndStartRecognizer() {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
       const statusEl = document.getElementById('voice-status');
+      const ta = document.getElementById('voice-transcript-box');
       const rec = new SR();
       rec.lang = 'ko-KR';
       rec.continuous = true;
@@ -1884,28 +1941,24 @@
           }
         }
         const combined = (voiceFinalText + ' ' + interim).replace(/\s+/g, ' ').trim();
+        if (ta) ta.value = combined;
         if (statusEl) {
-          statusEl.classList.remove('hidden');
-          statusEl.textContent = `듣는 중: "${combined}" (다 말하면 버튼 누르기)`;
+          statusEl.textContent = '듣고 있어요... 다 말하면 위의 [완료] 버튼을 눌러 확인해 주세요.';
         }
       };
 
       rec.onerror = (event) => {
-        // Ignore harmless no-speech timeout while user is still pausing/thinking
         if (event && (event.error === 'no-speech' || event.error === 'aborted')) return;
         if (event && (event.error === 'not-allowed' || event.error === 'service-not-allowed')) {
           voiceUserStopped = true;
           stopVoiceInput(false);
           if (statusEl) {
-            statusEl.classList.remove('hidden');
-            statusEl.textContent = '마이크 권한이 차단되어 있습니다. 크롬 주소창 왼쪽 설정에서 마이크를 허용해 주세요.';
+            statusEl.textContent = '마이크 권한이 차단되어 있습니다. 크롬 설정에서 허용하거나 아래 상자에서 삼성 키보드 마이크를 사용해 주세요.';
           }
         }
       };
 
       rec.onend = () => {
-        // On Galaxy Chrome, SpeechRecognition sometimes ends automatically after a pause.
-        // Auto-restart until the user explicitly taps the Stop/Done button!
         if (!voiceUserStopped && document.getElementById('voice-btn')) {
           setTimeout(() => {
             if (!voiceUserStopped && document.getElementById('voice-btn')) {
@@ -1925,26 +1978,31 @@
       const btnText = document.getElementById('voice-btn-text');
       const btn = document.getElementById('voice-btn');
       const statusEl = document.getElementById('voice-status');
+      const ta = document.getElementById('voice-transcript-box');
+      showVoiceBox();
       if (!SR) {
-        showToast('이 브라우저에서는 음성 인식을 지원하지 않습니다. 크롬을 사용해 주세요.');
+        if (statusEl) {
+          statusEl.textContent = '이 브라우저는 직접 음성 인식을 지원하지 않아요. 아래 상자를 눌러 삼성 키보드 마이크를 사용해 주세요.';
+        }
+        if (ta) ta.focus();
         return;
       }
-      // If currently listening, tapping again stops & applies everything spoken
-      if (activeRecognition || !voiceUserStopped && btnText && btnText.textContent.includes('완료')) {
+      // If currently listening, tapping again stops listening and leaves text ready to edit & extract
+      if (activeRecognition || (!voiceUserStopped && btnText && btnText.textContent.includes('완료'))) {
         stopVoiceInput(true);
         return;
       }
       try {
         voiceUserStopped = false;
         voiceFinalText = '';
+        if (ta) ta.value = '';
         if (btnText) btnText.textContent = '다 말하면 누르기 (완료)';
         if (btn) {
           btn.classList.remove('bg-indigo-50', 'text-indigo-700', 'border-indigo-200');
           btn.classList.add('bg-red-50', 'text-red-700', 'border-red-300');
         }
         if (statusEl) {
-          statusEl.classList.remove('hidden');
-          statusEl.textContent = '듣고 있어요! 쉬엄쉬엄 말해도 안 꺼집니다. (예: "스타벅스 아메리카노 4500원 3월 15일")';
+          statusEl.textContent = '듣고 있어요! 쉬엄쉬엄 말해도 안 꺼집니다. (예: "상품명 바나나우유 브랜드 CU 유효기간 2월 4일")';
         }
         createAndStartRecognizer();
       } catch (e) {
