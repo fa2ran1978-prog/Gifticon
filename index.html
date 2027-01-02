@@ -1598,51 +1598,169 @@
       `);
     }
 
-    function parseKoreanVoice(transcript) {
-      const text = String(transcript || '').trim();
-      const parsed = parseGifticonText(text);
-
-      // Handle Korean spoken price: "2만5천원", "1만원", "5천원", "4500원"
+    function parseKoreanSpokenPrice(str) {
+      const s = String(str || '').trim();
+      if (!s) return 0;
+      const manMatch = s.match(/(\d+)\s*만\s*(?:(\d+)\s*천)?\s*원?/);
+      const chunMatch = s.match(/(\d+)\s*천\s*원?/);
       let priceVal = 0;
-      const manMatch = text.match(/(\d+)\s*만\s*(?:(\d+)\s*천)?\s*원?/);
-      const chunMatch = text.match(/(\d+)\s*천\s*원?/);
       if (manMatch) {
         priceVal = Number(manMatch[1]) * 10000 + (manMatch[2] ? Number(manMatch[2]) * 1000 : 0);
       } else if (chunMatch) {
         priceVal = Number(chunMatch[1]) * 1000;
       } else {
-        const wonMatch = text.match(/([\d,]+)\s*원/);
+        const wonMatch = s.match(/([\d,]+)\s*원/);
         if (wonMatch) priceVal = Number(wonMatch[1].replace(/,/g, ''));
       }
-      if (priceVal >= 100) parsed.price = priceVal;
+      return priceVal >= 100 ? priceVal : 0;
+    }
 
-      // Handle relative Korean spoken dates
+    function parseKoreanSpokenDate(str) {
+      const s = String(str || '').trim();
+      if (!s) return '';
       const today = new Date();
-      if (!parsed.expiryDate) {
-        if (text.includes('모레')) {
-          parsed.expiryDate = addDaysStr(2);
-        } else if (text.includes('내일')) {
-          parsed.expiryDate = addDaysStr(1);
-        } else if (text.includes('오늘')) {
-          parsed.expiryDate = getTodayStr();
-        } else {
-          const nextMonthDay = text.match(/다음\s*달\s*(\d{1,2})\s*일/);
-          const monthDay = text.match(/(\d{1,2})\s*월\s*(\d{1,2})\s*일/);
-          if (nextMonthDay) {
-            const d = new Date(today.getFullYear(), today.getMonth() + 1, Number(nextMonthDay[1]));
-            parsed.expiryDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-          } else if (monthDay) {
-            const m = Number(monthDay[1]);
-            const day = Number(monthDay[2]);
-            let y = today.getFullYear();
-            const candidate = new Date(y, m - 1, day);
-            if (candidate < new Date(today.getFullYear(), today.getMonth(), today.getDate())) y += 1;
-            parsed.expiryDate = `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-          }
+      // Full YYYY년 M월 D일 or YYYY-MM-DD / YYYY.MM.DD
+      const fullKor = s.match(/(20[2-3]\d)\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일?/);
+      if (fullKor) {
+        return `${fullKor[1]}-${String(Number(fullKor[2])).padStart(2, '0')}-${String(Number(fullKor[3])).padStart(2, '0')}`;
+      }
+      const fullDash = s.match(/(20[2-3]\d)[.\-/]\s*(\d{1,2})[.\-/]\s*(\d{1,2})/);
+      if (fullDash) {
+        return `${fullDash[1]}-${String(Number(fullDash[2])).padStart(2, '0')}-${String(Number(fullDash[3])).padStart(2, '0')}`;
+      }
+      if (s.includes('모레')) return addDaysStr(2);
+      if (s.includes('내일')) return addDaysStr(1);
+      if (s.includes('오늘')) return getTodayStr();
+      const nextMonthDay = s.match(/다음\s*달\s*(\d{1,2})\s*일/);
+      if (nextMonthDay) {
+        const d = new Date(today.getFullYear(), today.getMonth() + 1, Number(nextMonthDay[1]));
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      }
+      const monthDay = s.match(/(\d{1,2})\s*월\s*(\d{1,2})\s*일/);
+      if (monthDay) {
+        const m = Number(monthDay[1]);
+        const day = Number(monthDay[2]);
+        let y = today.getFullYear();
+        const candidate = new Date(y, m - 1, day);
+        if (candidate < new Date(today.getFullYear(), today.getMonth(), today.getDate())) y += 1;
+        return `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      }
+      return '';
+    }
+
+    function matchCategoryFromText(str) {
+      const s = String(str || '').trim().toLowerCase();
+      if (!s) return '';
+      const cats = (state && Array.isArray(state.categories)) ? state.categories : [];
+      const exact = cats.find(c => c.toLowerCase() === s);
+      if (exact) return exact;
+      const partial = cats.find(c => c.toLowerCase().includes(s) || s.includes(c.toLowerCase()));
+      return partial || '';
+    }
+
+    function parseLabeledVoiceFields(text) {
+      const labelDefs = [
+        ['name', '상품명'], ['name', '제품명'], ['name', '쿠폰명'], ['name', '품명'],
+        ['brand', '브랜드명'], ['brand', '브랜드'], ['brand', '사용처'], ['brand', '매장명'], ['brand', '매장'], ['brand', '가게'],
+        ['category', '카테고리'], ['category', '분류'], ['category', '종류'],
+        ['expiry', '유효기간'], ['expiry', '유효 기간'], ['expiry', '만료일'], ['expiry', '만료 일'], ['expiry', '만기일'], ['expiry', '기한'],
+        ['price', '액면가'], ['price', '금액'], ['price', '가격'], ['price', '잔액'],
+        ['barcode', '쿠폰번호'], ['barcode', '쿠폰 번호'], ['barcode', '바코드번호'], ['barcode', '바코드 번호'],
+        ['barcode', '교환권번호'], ['barcode', '교환권 번호'], ['barcode', '교환번호'], ['barcode', '교환 번호'],
+        ['barcode', '쿠폰코드'], ['barcode', '쿠폰 코드'], ['barcode', '핀번호'], ['barcode', '핀 번호'], ['barcode', '바코드'],
+        ['source', '받은곳'], ['source', '받은 곳'], ['source', '출처'], ['source', '경로'],
+        ['memo', '메모'], ['memo', '비고'], ['memo', '참고']
+      ];
+      const normMap = new Map();
+      for (const [key, lbl] of labelDefs) {
+        normMap.set(lbl.replace(/\s+/g, ''), key);
+      }
+      const pattern = /(상품명|제품명|쿠폰명|품명|브랜드명|브랜드|사용처|매장명|매장|가게|카테고리|분류|종류|유효\s*기간|만료\s*일|만기\s*일|기한|액면가|금액|가격|잔액|쿠폰\s*번호|바코드\s*번호|교환권\s*번호|교환\s*번호|쿠폰\s*코드|핀\s*번호|바코드|받은\s*곳|출처|경로|메모|비고|참고)(?=\s*[:은는이가]|\s|$)/g;
+
+      const hits = [];
+      let m;
+      while ((m = pattern.exec(text)) !== null) {
+        const before = m.index > 0 ? text[m.index - 1] : '';
+        if (before && !/[\s,./:;|·\-]/.test(before)) continue;
+        const norm = m[1].replace(/\s+/g, '');
+        const key = normMap.get(norm);
+        if (!key) continue;
+        let valStart = m.index + m[0].length;
+        // Skip optional colon or Korean topic particle right after the label
+        const afterSub = text.slice(valStart);
+        const skip = afterSub.match(/^\s*[:은는이가]\s*/);
+        if (skip) valStart += skip[0].length;
+        hits.push({ key, start: m.index, valStart });
+      }
+      if (hits.length === 0) return null;
+
+      const fields = {};
+      for (let i = 0; i < hits.length; i++) {
+        const end = (i + 1 < hits.length) ? hits[i + 1].start : text.length;
+        const val = text.slice(hits[i].valStart, end).replace(/^[\s:,\-]+|[\s,\-]+$/g, '').trim();
+        if (val) {
+          fields[hits[i].key] = fields[hits[i].key] ? `${fields[hits[i].key]} ${val}` : val;
         }
       }
+      return fields;
+    }
 
-      // Extract spoken coupon / barcode number (also supports 8~24 digits with spaces/dashes, or preceded by 번호/바코드/쿠폰번호)
+    function parseKoreanVoice(transcript) {
+      const text = String(transcript || '').trim();
+      const parsed = parseGifticonText(text);
+      const labeled = parseLabeledVoiceFields(text);
+
+      if (labeled) {
+        if (labeled.brand) {
+          const bParsed = parseGifticonText(labeled.brand);
+          parsed.brand = bParsed.brand || labeled.brand;
+          if (!labeled.category && bParsed.category) parsed.category = bParsed.category;
+        }
+        if (labeled.category) {
+          const matchedCat = matchCategoryFromText(labeled.category);
+          parsed.category = matchedCat || labeled.category;
+        }
+        if (labeled.name) {
+          parsed.name = labeled.name.replace(/\s+/g, ' ').trim();
+        }
+        if (labeled.expiry) {
+          const d = parseKoreanSpokenDate(labeled.expiry);
+          if (d) parsed.expiryDate = d;
+        }
+        if (labeled.price) {
+          const pv = parseKoreanSpokenPrice(labeled.price);
+          if (pv) {
+            parsed.price = pv;
+          } else {
+            const plainNum = Number(labeled.price.replace(/[^\d]/g, ''));
+            if (plainNum >= 100) parsed.price = plainNum;
+          }
+        }
+        if (labeled.barcode) {
+          const digits = labeled.barcode.replace(/\D/g, '');
+          if (digits.length >= 6 && digits.length <= 24) {
+            parsed.barcode = digits.replace(/(.{4})/g, '$1 ').trim();
+          }
+        }
+        if (labeled.source) {
+          parsed.source = labeled.source.trim();
+        }
+        if (labeled.memo) {
+          parsed.memo = labeled.memo.trim();
+        }
+        return parsed;
+      }
+
+      // Unlabeled natural-speech fallback
+      const priceVal = parseKoreanSpokenPrice(text);
+      if (priceVal >= 100) parsed.price = priceVal;
+
+      if (!parsed.expiryDate) {
+        const d = parseKoreanSpokenDate(text);
+        if (d) parsed.expiryDate = d;
+      }
+
+      // Extract spoken coupon / barcode number (8~24 digits with spaces/dashes, or preceded by 번호/바코드/쿠폰번호)
       if (!parsed.barcode) {
         const kwMatch = text.match(/(?:쿠폰\s*번호|바코드\s*번호|바코드|쿠폰\s*코드|교환\s*번호|번호)\s*[:는은]?\s*([\d\s-]{6,30})/);
         if (kwMatch) {
@@ -1653,7 +1771,6 @@
         }
       }
       if (!parsed.barcode) {
-        // Fallback: any standalone long digit sequence (8+ digits ignoring spaces/dashes)
         const seqMatches = text.match(/(?:\d[\s-]?){8,24}\d/g) || [];
         const cleanSeq = seqMatches
           .map(s => s.replace(/\D/g, ''))
@@ -1664,7 +1781,7 @@
         }
       }
 
-      // Clean product name from spoken price, date, and coupon/barcode phrases
+      // Clean product name from spoken price, date, coupon/barcode phrases, and stray labels
       let nameClean = text
         .replace(/20[2-3]\d\s*년\s*\d{1,2}\s*월\s*\d{1,2}\s*일/g, '')
         .replace(/다음\s*달\s*\d{1,2}\s*일/g, '')
@@ -1672,19 +1789,18 @@
         .replace(/(\d+\s*만\s*(?:\d+\s*천)?|\d+\s*천|[\d,]+)\s*원(?:짜리|권)?/g, '')
         .replace(/(?:쿠폰\s*번호|바코드\s*번호|바코드|쿠폰\s*코드|교환\s*번호|번호)\s*[:는은]?\s*[\d\s-]*/g, '')
         .replace(/(?:\d[\s-]?){6,24}\d/g, '')
-        .replace(/(유효기간|만료일|까지|내일|모레|오늘|번호|쿠폰번호|바코드)/g, '')
+        .replace(/(상품명|제품명|브랜드명|브랜드|카테고리|유효\s*기간|만료\s*일|까지|내일|모레|오늘|번호|쿠폰번호|바코드|출처|메모)/g, '')
         .replace(/\s+/g, ' ')
         .trim();
       if (parsed.brand && nameClean.startsWith(parsed.brand)) {
         nameClean = nameClean.slice(parsed.brand.length).trim();
       }
-      if (nameClean.length >= 2) parsed.name = nameClean;
-      else parsed.name = '';
+      parsed.name = nameClean.length >= 2 ? nameClean : '';
 
       return parsed;
     }
 
-     function applyVoiceTranscript(fullText) {
+    function applyVoiceTranscript(fullText) {
       const transcript = String(fullText || '').trim();
       const statusEl = document.getElementById('voice-status');
       if (!transcript) {
@@ -1702,12 +1818,26 @@
       const expEl = document.getElementById('g-exp');
       const priceEl = document.getElementById('g-price');
       const barEl = document.getElementById('g-barcode');
+      const srcEl = document.getElementById('g-source');
+      const memoEl = document.getElementById('g-memo');
       if (p.name && nameEl) { nameEl.value = p.name; filled.push('상품명'); }
-      if (p.brand && brandEl) { brandEl.value = p.brand; filled.push('브랜드'); } onBrandInputIconSync(brandEl.value);
-      if (p.category && catEl) { catEl.value = p.category; filled.push('카테고리'); }
+      if (p.brand && brandEl) {
+        brandEl.value = p.brand;
+        filled.push('브랜드');
+        onBrandInputIconSync(brandEl.value);
+      }
+      if (p.category && catEl) {
+        const hasOpt = Array.from(catEl.options).some(o => o.value === p.category);
+        if (hasOpt) {
+          catEl.value = p.category;
+          filled.push('카테고리');
+        }
+      }
       if (p.expiryDate && expEl) { expEl.value = p.expiryDate; filled.push('유효기간'); }
       if (p.price && priceEl) { priceEl.value = p.price; filled.push('금액'); }
       if (p.barcode && barEl) { barEl.value = p.barcode; filled.push('쿠폰번호'); }
+      if (p.source && srcEl) { srcEl.value = p.source; filled.push('출처'); }
+      if (p.memo && memoEl) { memoEl.value = p.memo; filled.push('메모'); }
       if (statusEl) {
         statusEl.classList.remove('hidden');
         statusEl.textContent = `인식 완료: "${transcript}" → ${filled.length ? filled.join(', ') + ' 입력됨' : '내용을 확인해 주세요'}`;
